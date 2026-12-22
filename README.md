@@ -1,0 +1,79 @@
+# Criée
+
+Historique des prix de l'hôtel des ventes de **WoW Forever** et conseils de vente, sans scanner l'HV ni connecter son personnage.
+
+Un robot GitHub relève l'HV toutes les heures grâce à l'API officielle de Blizzard, garde l'historique et publie un site (GitHub Pages), consultable aussi sur téléphone. Pour chaque objet, le site affiche :
+
+- un **conseil** : « Vends maintenant », « Attends (vise X) », « Vends vite, ça baisse », « Prix stable », « Vends au marchand »… ;
+- un **prix conseillé** et ce qu'il te reste une fois la commission payée (5 % à l'HV de faction, 15 % au Blackwater) ;
+- la **courbe** sur 7, 30 ou 90 jours : prix du marché, plus bas, médiane 7 jours, ventes estimées, plancher du prix marchand ;
+- **quand vendre** : prix selon l'heure et le jour de la semaine, ventes selon l'heure ;
+- les **enchères en cours** (avec les « murs » de prix) et une **calculette** (commission, dépôt, comparaison avec le marchand) ;
+- **Ma liste** (objets suivis), **Mouvements** (plus fortes hausses et baisses) et **Marché** (carte jour × heure).
+
+## Limites à connaître
+
+- **L'historique part de zéro.** Les prix actuels sont justes dès le premier relevé ; les conseils demandent 7 jours de relevés, et deviennent vraiment bons vers 4 semaines.
+- **Les ventes sont estimées** en comparant deux relevés : une annulation peut passer pour une vente. Elles sont affichées comme des estimations.
+- **L'API de WoW Forever n'est pas documentée** par Blizzard : elle peut changer. Le dépôt contient un diagnostic (`Diagnostic de l'API`) pour vérifier ce qu'elle renvoie.
+- Le dépôt et le site sont **publics** (c'est ce qui rend GitHub Actions et Pages gratuits). Ils ne contiennent que des prix de l'HV.
+- Le dépôt est un projet de fan, non affilié à Blizzard. Les données sont soumises aux conditions d'utilisation des API Blizzard.
+
+## Installation (environ 20 minutes, une seule fois)
+
+### 1. Clé API Blizzard (gratuite)
+
+1. Va sur <https://develop.battle.net/access/clients> et connecte-toi avec ton compte Battle.net.
+2. **Create Client** : nom `Criee`, URL de redirection inutile (tu peux mettre `https://localhost`), coche « I do not have a service URL ».
+3. Note le **Client ID** et le **Client Secret**. Ne les envoie à personne, pas même dans une conversation.
+
+> Si le site de Blizzard affiche une erreur 500 à la création, réessaie un peu plus tard : c'est un souci connu de leur côté.
+
+### 2. Les secrets dans GitHub
+
+Dans le dépôt `criee` : **Settings → Secrets and variables → Actions → New repository secret**, deux fois :
+
+| Nom | Valeur |
+|---|---|
+| `BLIZZARD_CLIENT_ID` | ton Client ID |
+| `BLIZZARD_CLIENT_SECRET` | ton Client Secret |
+
+### 3. Deux réglages GitHub
+
+- **Settings → Pages → Build and deployment → Source** : « GitHub Actions ».
+- **Settings → Actions → General → Workflow permissions** : « Read and write permissions », puis **Save**.
+
+### 4. Premier lancement
+
+1. Onglet **Actions → Diagnostic de l'API → Run workflow**. Le journal doit montrer des milliers d'enchères pour `Alliance 111` et `Blackwater 117`. Si ce n'est pas le cas, envoie le journal (il ne contient pas tes secrets).
+2. **Actions → Relevé de l'HV → Run workflow**. Ensuite, il tourne tout seul toutes les heures.
+3. L'adresse du site s'affiche dans **Settings → Pages** (du type `https://<ton-pseudo>.github.io/criee/`).
+
+## Réglages
+
+Tout est dans [`config.toml`](config.toml) : région, type de serveur (`ruleset`), HV suivis et leur commission, langue des noms d'objets, durée de conservation. Pour un autre type de serveur, change `ruleset` et les `id` des HV (les correspondances sont en commentaire).
+
+À vérifier en jeu quand tu peux : le **dépôt** demandé pour un objet en 12, 24 et 48 h. L'estimation utilise 15 % du prix marchand par tranche de 12 h (`deposit_rate_12h`).
+
+## Si ça s'arrête
+
+- GitHub peut désactiver les tâches planifiées d'un dépôt resté longtemps sans activité. Si tu reçois un e-mail à ce sujet, va dans **Actions → Relevé de l'HV → Enable workflow**.
+- Un relevé en échec envoie un e-mail de GitHub. Le plus souvent, c'est l'API Blizzard qui ne répond pas ; le relevé suivant reprend tout seul.
+
+## Comment ça marche
+
+```
+API Blizzard ──(chaque heure)──▶ criee/collect.py ──▶ branche data (historique) ──▶ criee/site.py ──▶ GitHub Pages
+```
+
+- `criee/market.py` : lecture des enchères, prix le plus bas, **prix du marché** (prix atteint à 15 % du stock, insensible aux appâts à 1 pc), carnet d'offres.
+- `criee/sales.py` : **ventes estimées** entre deux relevés (lot entamé = vente certaine ; lot disparu alors qu'un lot moins cher est resté = annulé ; enchère qui ne pouvait pas expirer = vendue ou annulée, pondérée par son prix…).
+- `criee/store.py` : historique heure par heure (14 jours), jour par jour (400 jours), profils cumulés heure / jour de la semaine. La branche `data` ne garde qu'un commit, pour que le dépôt ne grossisse pas.
+- `criee/indicators.py` : médianes 7 et 30 jours, centile, tendance, variabilité, écoulement, **conseil** et **prix conseillé** (jamais sous le prix marchand + commission + dépôt).
+- `site/` : le site, en JavaScript sans dépendance.
+
+Tests : `python -m pytest -q tests` (dont un test de bout en bout avec un faux serveur Blizzard). Aperçu avec des données simulées : `python tests/demo.py /tmp/data /tmp/site` puis `python -m http.server -d /tmp/site`.
+
+## Licence
+
+MIT.

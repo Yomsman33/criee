@@ -1,0 +1,166 @@
+"""Relevé horaire : télécharge l'HV, enregistre l'historique, met à jour le site.
+
+Usage : python -m criee.collect --data data --site public
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+import tomllib
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from statistics import median
+from zoneinfo import ZoneInfo
+
+from . import items as items_mod
+from .api import Blizzard, parse_http_date
+from .market import Lot, normalize, summarize
+from .sales import estimate
+from .store import Store, utc
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_config(path: str | Path | None = None) -> dict:
+    with open(path or ROOT / "config.toml", "rb") as f:
+        return tomllib.load(f)
+
+
+def _new_profile():
+    return {"h": [[0.0, 0] for _ in range(24)], "d": [[0.0, 0] for _ in range(7)], "s": [0.0] * 24, "t": 0}
+
+
+def recent_med7(store: Store, house: int, today: str) -> dict[int, float]:
+    since = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=7)).strftime("%Y-%m-%d")
+    vals: dict[int, list] = {}
+    for r in store.read_daily(house, since):
+        if r["mkt"]:
+            vals.setdefault(int(r["item"]), []).append(float(r["mkt"]))
+    return {k: median(v) for k, v in vals.items() if len(v) >= 2}
+
+
+def update_profiles(prof: dict, summary: dict, sales: dict, med7: dict, ts: int, tz: ZoneInfo):
+    local = datetime.fromtimestamp(ts, tz)
+    h, wd = local.hour, local.weekday()
+    ratios = []
+    items = prof["items"]
+    for item, s in summary.items():
+        p = items.setdefault(str(item), _new_profile())
+        p["t"] = ts
+        m7 = med7.get(item)
+        if m7:
+            r = min(5.0, max(0.2, s.mkt / m7))
+            p["h"][h][0] = round(p["h"][h][0] + r, 3)
+            p["h"][h][1] += 1
+            p["d"][wd][0] = round(p["d"][wd][0] + r, 3)
+            p["d"][wd][1] += 1
+            ratios.append(r)
+    for item, (sold, _) in sales.items():
+        p = items.setdefault(str(item), _new_profile())
+        p["s"][h] = round(p["s"][h] + sold, 2)
+    prof["snaps_by_hour"][h] += 1
+    if ratios:
+        cell = prof["market"][wd * 24 + h]
+        cell[0] = round(cell[0] + median(ratios), 4)
+        cell[1] += 1
+    # oubli des objets disparus depuis 60 jours
+    limit = ts - 60 * 86400
+    for k in [k for k, p in items.items() if p.get("t", 0) < limit]:
+        del items[k]
+
+
+def ingest(store: Store, cfg: dict, house: int, ts: int, lots: list[Lot]) -> dict:
+    """Enregistre un relevé. Renvoie le résumé par objet."""
+    mcfg = cfg["market"]
+    summary = summarize(lots, mcfg["mkt_quantile"])
+    prev_ts, prev_lots = store.prev(house)
+    sales = {}
+    if prev_ts and 0 < ts - prev_ts <= mcfg["sales_max_gap_hours"] * 3600:
+        sales = estimate(prev_lots, lots)
+    store.write_hourly(house, ts, summary, sales)
+    store.save_prev(house, ts, lots)
+    today = utc(ts).strftime("%Y-%m-%d")
+    prof = store.profiles(house)
+    update_profiles(prof, summary, sales, recent_med7(store, house, today), ts, ZoneInfo(cfg.get("timezone", "Europe/Paris")))
+    store.save_profiles(house, prof)
+    rcfg = cfg["retention"]
+    store.rollup(house, today, rcfg["hourly_days"], rcfg["daily_days"])
+    return summary
+
+
+def fetch_house(api: Blizzard, cfg: dict, house: int, meta: dict) -> tuple[int, list[Lot]] | None:
+    ns = f"dynamic-forever-{cfg['region']}"
+    base = f"/data/wow/ruleset/{cfg['ruleset']}/auctions/{house}"
+    m = meta.setdefault("houses", {}).setdefault(str(house), {})
+    st_i, items_json, lm_i = api.get(base, ns, if_modified_since=m.get("lm_items"))
+    st_c, comm_json, lm_c = api.get(base + "/commodities", ns, if_modified_since=m.get("lm_comm"))
+    if st_i == 304 and st_c == 304:
+        return None
+    if st_i == 304:
+        st_i, items_json, lm_i = api.get(base, ns)
+    if st_c == 304:
+        st_c, comm_json, lm_c = api.get(base + "/commodities", ns)
+    if st_i == 404 and st_c == 404:
+        raise SystemExit(f"HV {house} introuvable (404) : vérifie ruleset et id dans config.toml (lance « probe »).")
+    stamps = [t for t in (parse_http_date(lm_i), parse_http_date(lm_c)) if t]
+    ts = max(stamps) if stamps else int(time.time())
+    if ts <= int(m.get("ts", 0)):
+        return None
+    m.update({"lm_items": lm_i, "lm_comm": lm_c, "ts": ts})
+    lots = normalize(items_json, False) + normalize(comm_json, True)
+    m["lots"] = len(lots)
+    return ts, lots
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default=None)
+    ap.add_argument("--data", default="data")
+    ap.add_argument("--site", default=None, help="dossier où construire le site")
+    ap.add_argument("--force-site", action="store_true", help="reconstruire le site même sans nouveau relevé")
+    args = ap.parse_args(argv)
+
+    cfg = load_config(args.config)
+    store = Store(args.data)
+    meta = store.meta()
+    api = Blizzard(cfg["region"])
+    changed = []
+    for h in cfg["houses"]:
+        got = fetch_house(api, cfg, h["id"], meta)
+        if not got:
+            print(f"{h['name']} ({h['id']}) : rien de neuf")
+            continue
+        ts, lots = got
+        summary = ingest(store, cfg, h["id"], ts, lots)
+        changed.append(h["id"])
+        print(f"{h['name']} ({h['id']}) : relevé du {utc(ts):%Y-%m-%d %H:%M} UTC, {len(lots)} enchères, {len(summary)} objets")
+
+    if changed:
+        items = store.items()
+        wanted = set()
+        for h in cfg["houses"]:
+            _, lots = store.prev(h["id"])
+            wanted.update(l.item for l in lots)
+        added = items_mod.update(api, items, wanted, cfg.get("locale", "en_US"),
+                                 cfg["items"]["max_new_per_run"], cfg["items"]["threads"])
+        store.save_items(items)
+        print(f"objets : {added} ajoutés, {len([k for k in items if k != '_missing'])} connus")
+        meta["last_run"] = int(time.time())
+        store.save_meta(meta)
+    print(f"appels API : {api.calls}")
+
+    if args.site and (changed or args.force_site):
+        from .site import build
+        build(cfg, store, args.site)
+
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a") as f:
+            f.write(f"changed={'true' if changed else 'false'}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

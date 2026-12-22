@@ -1,0 +1,33 @@
+# Criée : réglages. Modifie ce fichier sur GitHub si besoin, le reste se met à jour tout seul.
+
+region = "eu"          # eu ou us
+ruleset = 2            # 1 PvP, 2 Normal, 3 RP, 4 Hardcore, 15 RP PvP
+locale = "en_US"       # langue des noms d'objets (celle de ton client de jeu)
+timezone = "Europe/Paris"
+
+# Hôtels des ventes suivis : id Blizzard, nom affiché, commission prélevée sur la vente.
+# Serveurs Normal : Alliance 111, Horde 114, Blackwater 117.
+[[houses]]
+id = 111
+name = "Alliance"
+cut = 0.05
+
+[[houses]]
+id = 117
+name = "Blackwater"
+cut = 0.15
+
+[market]
+mkt_quantile = 0.15        # prix « marché » = prix unitaire atteint à 15 % du stock (résiste aux appâts)
+deposit_rate_12h = 0.15    # dépôt ≈ 15 % du prix marchand par tranche de 12 h (à vérifier en jeu)
+expected_failures = 1      # dépôts perdus prévus avant de vendre (plancher de prix)
+sales_max_gap_hours = 3    # au-delà, on n'estime pas les ventes entre deux relevés
+
+[retention]
+hourly_days = 14           # détail heure par heure conservé
+site_hourly_days = 7       # détail heure par heure affiché sur le site
+daily_days = 400           # historique jour par jour conservé
+
+[items]
+max_new_per_run = 2500     # nouveaux objets dont on télécharge nom, prix marchand et icône à chaque passage
+threads = 8
