@@ -39,6 +39,15 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         STATE["calls"].append(u.path)
+        if u.path == "/umbral":
+            assert q["region"] == ["eu"]
+            if q["house"] == ["117"]:
+                return self._send(503, {})
+            d0 = 1_766_275_200 - 40 * 86400       # 40 jours finis + aujourd'hui (2025-12-21)
+            return self._send(200, {"house": 111, "res": "1d", "days": [d0 + i * 86400 for i in range(41)],
+                                    "fields": ["minp", "mkt", "med", "qty"],
+                                    "items": {"2589": [[38, 40 + i % 7, 50, 90] for i in range(41)],
+                                              "11735": [None] * 40 + [[1, 1, 1, 1]]}})
         if self.headers.get("Authorization") != "Bearer tok":
             return self._send(401, {})
         lm = formatdate(STATE["ts"], usegmt=True)
@@ -72,6 +81,7 @@ def test_collector_end_to_end(tmp_path, monkeypatch):
     base = f"http://127.0.0.1:{srv.server_port}"
     monkeypatch.setenv("CRIEE_API_BASE", base)
     monkeypatch.setenv("CRIEE_TOKEN_URL", base + "/token")
+    monkeypatch.setenv("CRIEE_HISTORY_URL", base + "/umbral")
     monkeypatch.setenv("BLIZZARD_CLIENT_ID", "id")
     monkeypatch.setenv("BLIZZARD_CLIENT_SECRET", "secret")
     out = tmp_path / "gh_out"
@@ -108,7 +118,12 @@ def test_collector_end_to_end(tmp_path, monkeypatch):
 
     idx = json.loads((site / "data" / "index-111.json").read_text())
     row = dict(zip(idx["cols"], next(r for r in idx["rows"] if r[0] == 2589)))
-    assert row["min"] == 40 and row["verdict"] == "insuffisant"
+    assert row["min"] == 40 and row["conf"] >= 1 and row["med30"] == 43   # historique importé utilisé
+    assert row["sold_day"] is None                                       # ventes inconnues avant Criée, pas 0
+    assert STATE["calls"].count("/umbral") == 3                          # 111 une seule fois, 117 réessayé
+    assert len(st.import_days(111)) == 40 and st.import_days(117) == []
+    sh = json.loads((site / "data" / "series" / "111" / f"{2589 % 256}.json").read_text())["2589"]
+    assert len(sh["mk"]) == 41 and sh["s"][5] is None and "day" in sh["slots"]
     meta = json.loads((site / "data" / "meta.json").read_text())
     assert [h["id"] for h in meta["houses"]] == [111, 117]
 

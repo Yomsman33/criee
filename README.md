@@ -13,7 +13,7 @@ Un robot GitHub relève l'HV grâce à l'API officielle de Blizzard (six vérifi
 
 ## Limites à connaître
 
-- **L'historique part de zéro.** Les prix actuels sont justes dès le premier relevé ; les conseils demandent 7 jours de relevés, et deviennent vraiment bons vers 4 semaines.
+- **L'historique de départ vient d'[Umbral Market](https://umbralmarket.com/forever)** (Data by Umbral Market) : prix et stock jour par jour depuis le 10 novembre 2026, importés une seule fois. Les ventes et les prix selon l'heure, eux, partent du premier relevé de Criée. Ces données ne doivent être ni revendues ni republiées comme un flux de prix. Pour s'en passer : `umbral = false` dans `config.toml`.
 - **Les ventes sont estimées** en comparant deux relevés : une annulation peut passer pour une vente. Elles sont affichées comme des estimations.
 - **Équipement à bonus aléatoire** (« of the Bear », « of the Eagle »…) : toutes les versions partagent le même numéro d'objet et sont mélangées. Pour ces objets, compare avec les enchères en jeu.
 - **L'API de WoW Forever n'est pas documentée** par Blizzard : elle peut changer. Le dépôt contient un diagnostic (`Diagnostic de l'API`) pour vérifier ce qu'elle renvoie.
@@ -68,8 +68,9 @@ Si un marchand refuse un objet alors que le site conseille de le lui vendre, ajo
 API Blizzard ──(chaque heure)──▶ criee/collect.py ──▶ branche data (historique) ──▶ criee/site.py ──▶ GitHub Pages
 ```
 
-- `criee/market.py` : lecture des enchères, prix le plus bas, **prix du marché** (prix atteint à 15 % du stock, insensible aux appâts à 1 pc), carnet d'offres.
+- `criee/market.py` : lecture des enchères, prix le plus bas, **prix du marché** (prix moyen des 15 % d'unités les moins chères, peu sensible aux appâts), carnet d'offres.
 - `criee/sales.py` : **ventes estimées** entre deux relevés (lot entamé = vente certaine ; lot disparu alors qu'un lot moins cher est resté = annulé ; enchère qui ne pouvait pas expirer = vendue ou annulée, pondérée par son prix…).
+- `criee/history.py` : import unique de l'historique d'Umbral Market.
 - `criee/store.py` : historique heure par heure (14 jours), jour par jour (400 jours), profils cumulés heure / jour de la semaine. La branche `data` ne garde qu'un commit, pour que le dépôt ne grossisse pas.
 - `criee/indicators.py` : médianes 7 et 30 jours, centile, tendance, variabilité, écoulement, **conseil** et **prix conseillé** (jamais sous le prix marchand + commission + dépôt).
 - `site/` : le site, en JavaScript sans dépendance.

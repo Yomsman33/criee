@@ -29,7 +29,7 @@ def test_summarize_market_price_resists_bait():
     lots = [Lot(1, 7, 1, 1, 4, True)] + [Lot(i, 7, 10, 100 + i, 4, True) for i in range(2, 12)]
     s = summarize(lots)[7]
     assert s.min == 1 and s.qty == 101
-    assert s.mkt > 100          # l'appât à 1 pc ne fait pas le prix du marché
+    assert 95 <= s.mkt <= 102   # l'appât à 1 pc ne fait pas le prix du marché
     assert s.book[0] == [1, 1]
 
 

@@ -14,6 +14,7 @@ from pathlib import Path
 from statistics import median
 from zoneinfo import ZoneInfo
 
+from . import history
 from . import items as items_mod
 from .api import ApiError, Blizzard, parse_http_date
 from .market import Lot, normalize, summarize
@@ -153,6 +154,13 @@ def main(argv=None) -> int:
             print(f"{h['name']} ({h['id']}) : rien de neuf")
             continue
         ts, lots = got
+        m = meta["houses"][str(h["id"])]
+        if cfg.get("history", {}).get("umbral") and not m.get("imported"):
+            try:
+                m["imported"] = history.import_house(store, cfg["region"], h["id"], ts, _new_profile)
+                print(f"{h['name']} : {m['imported']} jours d'historique importés (Umbral Market)")
+            except Exception as e:      # facultatif : on réessaiera au prochain relevé
+                print(f"{h['name']} : import de l'historique impossible pour l'instant ({e})")
         summary = ingest(store, cfg, h["id"], ts, lots)
         changed.append(h["id"])
         print(f"{h['name']} ({h['id']}) : relevé du {utc(ts):%Y-%m-%d %H:%M} UTC, {len(lots)} enchères, {len(summary)} objets")

@@ -109,6 +109,7 @@ function renderHouses() {
     `<button data-h="${h.id}" class="${h.id === S.house ? "on" : ""}" title="Commission ${Math.round(h.cut * 100)} %">${esc(h.name)}</button>`).join("");
 }
 function renderFresh() {
+  $("#credit").hidden = !S.meta.imported;
   const h = house();
   const el = $("#fresh");
   const old = Date.now() / 1000 - h.snapshot > 3 * 3600;
@@ -409,6 +410,7 @@ async function viewItem(id) {
   <div class="card"><h2>Historique <span class="seg" id="range"><button data-r="7">7 j</button><button data-r="30">30 j</button><button data-r="90">90 j</button></span></h2>
     <div class="chart" id="chart"></div>
     <div class="legend"><span style="--c:#d4a94a">Prix du marché</span><span style="--c:#efe6d2">Plus bas</span><span class="dash" style="--c:#6fa8ef">Médiane 7 j</span><span class="dash" style="--c:#c8814e">Prix marchand + frais</span><span style="--c:#6b5a3c">Ventes estimées</span></div>
+    ${S.meta.imported ? '<p class="note">Avant le premier relevé de Criée : <a href="https://umbralmarket.com/forever" target="_blank" rel="noopener">Data by Umbral Market</a> (prix et stock, sans les ventes).</p>' : ""}
   </div>
   <div class="grid g2">
     <div class="card"><h2>Quand vendre ?</h2>

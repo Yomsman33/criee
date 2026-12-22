@@ -67,12 +67,15 @@ def summarize(lots: list[Lot], mkt_quantile: float = 0.15, book_size: int = 12) 
         rows.sort()
         total = sum(q for _, q in rows)
         target = max(1, total * mkt_quantile)
-        acc, mkt = 0, rows[0][0]
+        # prix du marché : prix unitaire moyen des 15 % d'unités les moins chères
+        acc, paid = 0.0, 0.0
         for price, q in rows:
-            acc += q
+            take = min(q, target - acc)
+            acc += take
+            paid += take * price
             if acc >= target:
-                mkt = price
                 break
+        mkt = max(rows[0][0], round(paid / acc))
         book: list[list[int]] = []
         for price, q in rows:
             if book and book[-1][0] == price:

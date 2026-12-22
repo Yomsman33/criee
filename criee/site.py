@@ -72,7 +72,7 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
         for r in store.read_daily(hid, since):
             days.setdefault(int(r["item"]), []).append(
                 {"date": r["date"], "min": _n(r["min"]), "mkt": _n(r["mkt"]), "qty": _n(r["qty"]) or 0,
-                 "sold": _n(r["sold"]) or 0, "n": int(r["n"] or 0), "full": True})
+                 "sold": _n(r["sold"]), "n": int(r["n"] or 0), "full": True})
         today_snaps = store.read_hourly_day(hid, today)
         for row in aggregate_day(today, today_snaps):
             _, item, mn, mk, _, qty, sold, n = row
@@ -135,10 +135,12 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
     _dump(out / "data" / "meta.json", {
         "generated": now, "houses": houses_meta, "shards": SHARDS, "region": cfg["region"],
         "deposit_rate_12h": cfg["market"]["deposit_rate_12h"], "failures": cfg["market"]["expected_failures"],
-        "first_day": _first_day(store, cfg)})
+        "first_day": _first_day(store, cfg),
+        "imported": any(store.import_days(h["id"]) for h in cfg["houses"])})
     print(f"site construit dans {out} ({sum(h['items'] for h in houses_meta)} lignes)")
 
 
 def _first_day(store: Store, cfg: dict) -> str | None:
-    days = [d for h in cfg["houses"] for d in store.daily_days(h["id"])[:1] + store.hourly_days(h["id"])[:1]]
+    days = [d for h in cfg["houses"] for d in
+            store.daily_days(h["id"])[:1] + store.hourly_days(h["id"])[:1] + store.import_days(h["id"])[:1]]
     return min(days) if days else None

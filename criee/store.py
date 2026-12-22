@@ -2,6 +2,7 @@
 
 hourly/{hv}/{AAAA-MM-JJ}/{HHMM}.csv.gz résumé par objet de chaque relevé (UTC), gardé N jours
 daily/{hv}/{AAAA-MM-JJ}.csv.gz         résumé par objet et par jour, gardé longtemps
+import/{hv}/{AAAA-MM-JJ}.csv.gz        historique importé (voir history.py), utilisé si le jour n'est pas dans daily/
 state/prev-{hv}.json.gz                dernier relevé brut compact (pour estimer les ventes)
 state/profiles-{hv}.json.gz            profils cumulés heure / jour de la semaine
 state/meta.json                        Last-Modified, dates de relevés
@@ -144,11 +145,21 @@ class Store:
         d = self.root / "daily" / str(house)
         return sorted(p.name[:10] for p in d.glob("*.csv.gz")) if d.exists() else []
 
+    def import_path(self, house: int, day: str) -> Path:
+        return self.root / "import" / str(house) / f"{day}.csv.gz"
+
+    def import_days(self, house: int) -> list[str]:
+        d = self.root / "import" / str(house)
+        return sorted(p.name[:10] for p in d.glob("*.csv.gz")) if d.exists() else []
+
     def read_daily(self, house: int, since: str | None = None) -> list[dict]:
+        """Jours résumés, complétés par l'historique importé pour les jours que Criée n'a pas relevés."""
+        paths = {d: self.import_path(house, d) for d in self.import_days(house)}
+        paths.update({d: self.daily_path(house, d) for d in self.daily_days(house)})
         rows = []
-        for day in self.daily_days(house):
+        for day in sorted(paths):
             if not since or day >= since:
-                rows.extend(read_csv_gz(self.daily_path(house, day)))
+                rows.extend(read_csv_gz(paths[day]))
         return rows
 
     def rollup(self, house: int, today: str, hourly_keep_days: int, daily_keep_days: int) -> list[str]:
@@ -168,6 +179,9 @@ class Store:
         for day in self.daily_days(house):
             if day < dlimit:
                 self.daily_path(house, day).unlink()
+        for day in self.import_days(house):
+            if day < dlimit:
+                self.import_path(house, day).unlink()
         return rolled
 
 

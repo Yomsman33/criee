@@ -18,10 +18,13 @@ name = "Blackwater"
 cut = 0.15
 
 [market]
-mkt_quantile = 0.15        # prix « marché » = prix unitaire atteint à 15 % du stock (résiste aux appâts)
+mkt_quantile = 0.15        # prix « marché » = prix moyen des 15 % d'unités les moins chères (résiste aux appâts)
 deposit_rate_12h = 0.15    # dépôt ≈ 15 % du prix marchand par tranche de 12 h (à vérifier en jeu)
 expected_failures = 1      # dépôts perdus prévus avant de vendre (plancher de prix)
 sales_max_gap_hours = 3    # au-delà, on n'estime pas les ventes entre deux relevés
+
+[history]
+umbral = true              # au premier relevé, importe l'historique jour par jour d'Umbral Market (une seule fois)
 
 [retention]
 hourly_days = 14           # détail heure par heure conservé
@@ -29,6 +32,6 @@ site_hourly_days = 7       # détail heure par heure affiché sur le site
 daily_days = 400           # historique jour par jour conservé
 
 [items]
-max_new_per_run = 2500     # nouveaux objets dont on télécharge nom, prix marchand et icône à chaque passage
+max_new_per_run = 9000     # nouveaux objets dont on télécharge nom, prix marchand et icône à chaque passage
 threads = 8
 no_vendor = [5530]         # objets que le marchand refuse en jeu malgré le prix annoncé (5530 : Blinding Powder)
