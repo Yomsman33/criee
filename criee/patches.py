@@ -22,13 +22,13 @@ HERBS = ("Peacebloom|Silverleaf|Earthroot|Mageroyal|Briarthorn|Stranglekelp|Brui
          "Kingsblood|Liferoot|Fadeleaf|Goldthorn|Khadgar's Whisker|Wintersbite|Firebloom|Purple Lotus|Arthas' Tears|"
          "Sungrass|Blindweed|Ghost Mushroom|Gromsblood|Golden Sansam|Dreamfoil|Mountain Silversage|Plaguebloom|"
          "Icecap|Black Lotus|Swiftthistle")
-# formules générales des notes de patch -> noms d'objets concernés
+# formules générales (en minuscules : « Major Mana Potion » vise un seul objet, « mana potions » toutes) -> noms d'objets concernés
 GROUPS = [
-    (re.compile(r"\bmana potions?\b", re.I), re.compile(r"\bMana Potion$")),
-    (re.compile(r"\bhealing potions?\b", re.I), re.compile(r"\bHealing Potion$")),
-    (re.compile(r"\brejuvenation( and [a-z]+)? potions?\b", re.I), re.compile(r"\bRejuvenation Potion$")),
-    (re.compile(r"\bbandages?\b", re.I), re.compile(r"\bBandage$")),
-    (re.compile(r"\bherbs?\b|\bherb(alism)? nodes?\b", re.I), re.compile(rf"^({HERBS})$")),
+    (re.compile(r"\bmana potions?\b"), re.compile(r"\bMana Potion$")),
+    (re.compile(r"\bhealing potions?\b"), re.compile(r"\bHealing Potion$")),
+    (re.compile(r"\brejuvenation( and [a-z]+)? potions?\b"), re.compile(r"\bRejuvenation Potion$")),
+    (re.compile(r"\bbandages?\b"), re.compile(r"\bBandage$")),
+    (re.compile(r"\b[Hh]erbs\b|\b[Hh]erb nodes?\b"), re.compile(rf"^({HERBS})$")),
 ]
 
 
@@ -119,8 +119,11 @@ def link_items(entries: list[dict], items: dict) -> list[dict]:
     for lst in by_first.values():
         lst.sort(key=len, reverse=True)
 
-    out = []
+    out, done = [], set()
     for e in entries:
+        if (e["date"], e["text"]) in done:      # Blizzard répète parfois une ligne dans deux rubriques
+            continue
+        done.add((e["date"], e["text"]))
         text = e["text"].replace("’", "'")
         ids, pos = [], 0
         for m in re.finditer(r"[A-Z][\w'\-]*", text):
@@ -129,9 +132,12 @@ def link_items(entries: list[dict], items: dict) -> list[dict]:
             for n in by_first.get(m[0], []) + by_first.get(re.sub(r"'s$|s$", "", m[0]), []):
                 end = m.start() + len(n)
                 if text.startswith(n, m.start()) and not re.match(r"\w", text[end:end + 1] if text[end:end + 1] != "s" else ""):
-                    ids += names[n]
+                    if not text.startswith(" spell", end):
+                        ids += names[n]
                     pos = end
                     break
+        if e["section"].startswith("Classes"):      # talents et sorts homonymes d'objets
+            ids = []
         wide = []
         for pattern, target in GROUPS:
             if pattern.search(text):
