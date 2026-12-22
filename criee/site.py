@@ -6,15 +6,19 @@ import shutil
 import time
 from datetime import date, timedelta
 from pathlib import Path
+from statistics import median
 
 from .indicators import analyze, best_slots
 from .market import summarize
+from .patches import link_items
 from .store import Store, aggregate_day, utc
 
 ROOT = Path(__file__).resolve().parent.parent
 SHARDS = 256
+PATCH_DROP = -0.12      # chute autour d'un patch à partir de laquelle on ne conseille plus d'attendre
+PATCH_DAYS = 14
 INDEX_COLS = ["id", "min", "mkt", "qty", "med7", "med30", "verdict", "conf", "price", "net", "trend", "pct",
-              "sold_day", "vol", "target", "floor"]
+              "sold_day", "vol", "target", "floor", "fc"]
 
 
 def _dump(path: Path, obj):
@@ -27,6 +31,43 @@ def _n(v):
         return None
     f = float(v)
     return int(f) if f.is_integer() else round(f, 1)
+
+
+def run_model(days: dict, current: dict, known: list[str], today: str):
+    """Prévision par objet : {item: {...}}, et bilan du modèle. Sans numpy, le site marche sans prévision."""
+    try:
+        import numpy as np
+
+        from .model import forecast
+    except ImportError:
+        print("numpy absent : pas de prévision")
+        return {}, []
+    cal = [d["date"] for d in fill_calendar([{"date": min(known)}], set(), today)][-140:]
+    pos = {d: i for i, d in enumerate(cal)}
+    ids = sorted(current)
+    P = np.full((len(ids), len(cal)), np.nan)
+    Q = np.full_like(P, np.nan)
+    for k in known:
+        if k in pos:
+            Q[:, pos[k]] = 0
+    for i, item in enumerate(ids):
+        for d in days.get(item, []):
+            if d["date"] in pos and d["mkt"]:
+                P[i, pos[d["date"]]] = d["mkt"]
+                Q[i, pos[d["date"]]] = d["qty"]
+        P[i, -1], Q[i, -1] = current[item].mkt, current[item].qty      # maintenant
+    fc, report = forecast(P, Q, np.array([not current[i].commodity for i in ids]))
+    return {ids[i]: v for i, v in fc.items()}, report
+
+
+def patch_effect(prices: dict[str, float], day: str, today: str) -> float | None:
+    """Prix médian des 4 jours suivants (ou des jours écoulés) / des 4 jours précédents − 1."""
+    d0 = date.fromisoformat(day)
+    get = lambda a, b: [prices[k] for k in ((d0 + timedelta(days=i)).isoformat() for i in range(a, b)) if k in prices]
+    before, after = get(-4, 0), get(1, 5)
+    if day >= today or len(before) < 2 or not after:
+        return None
+    return median(after) / median(before) - 1
 
 
 def fill_calendar(series: list[dict], known: set[str], today: str) -> list[dict]:
@@ -53,6 +94,11 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
         if str(i) in items:
             items[str(i)][2] = 0
     used: set[str] = set()
+    patches = link_items(store.patches(), items)[:400]
+    by_item: dict[int, list[int]] = {}
+    for n, e in enumerate(patches):
+        for i in e["ids"] + e["wide"]:
+            by_item.setdefault(i, []).append(n)
     houses_meta = []
     rc = cfg["retention"]
 
@@ -94,6 +140,9 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
                     e["q"].append(_n(r["qty"]) or 0)
                     e["s"].append(_n(r["sold"]) or 0)
 
+        fcs, report = run_model(days, current, sorted(known | set(store.import_days(hid))), today)
+        effects: list[dict] = [{} for _ in patches]
+        recent = (utc(snap_ts) - timedelta(days=PATCH_DAYS)).strftime("%Y-%m-%d")
         prof = store.profiles(hid)
         snaps_by_hour = prof.get("snaps_by_hour") or [0] * 24
         index_rows = []
@@ -104,19 +153,28 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
             series = fill_calendar(days[item], known, today) if item in days else []
             if not series and item not in current:
                 continue
-            a = analyze(series, current.get(item), sp, cut, cfg["market"])
+            broken = False
+            if item in by_item:
+                prices = {d["date"]: d["mkt"] for d in series if d["mkt"]}
+                for n in by_item[item]:
+                    day = patches[n]["date"]
+                    eff = patch_effect(prices, day, today)
+                    if eff is not None:
+                        effects[n][item] = round(eff, 3)
+                        broken = broken or (eff <= PATCH_DROP and day >= recent)
+            a = analyze(series, current.get(item), sp, cut, cfg["market"], fc=fcs.get(item), broken=broken)
             p = prof["items"].get(str(item))
             slots = best_slots(p)
             cur = current.get(item)
             index_rows.append([item, cur.min if cur else None, cur.mkt if cur else None, cur.qty if cur else 0,
                                a["med7"], a["med30"], a["verdict"], a["conf"], a["price"], a["net"], a["trend"],
-                               a["pct"], a["sold_day"], a["vol"], a["target"], a["floor"]])
+                               a["pct"], a["sold_day"], a["vol"], a["target"], a["floor"], a["fc"]])
             used.add(str(item))
             entry = {
                 "d0": series[0]["date"] if series else None, "mn": [d["min"] for d in series], "mk": [d["mkt"] for d in series],
                 "q": [d["qty"] for d in series], "s": [d["sold"] for d in series],
                 "h": hourly.get(item), "book": cur.book if cur else [], "slots": slots, "gear": bool(cur and not cur.commodity),
-                "stock": a["stock"], "ndays": a["ndays"],
+                "stock": a["stock"], "ndays": a["ndays"], "patches": by_item.get(item, []),
             }
             if p:
                 entry["ph"] = [round(s / n, 3) if n >= 3 else None for s, n in p["h"]]
@@ -127,10 +185,13 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
         _dump(out / "data" / f"index-{hid}.json", {"cols": INDEX_COLS, "snapshot": snap_ts, "rows": index_rows})
         for k, v in shards.items():
             _dump(out / "data" / "series" / str(hid) / f"{k}.json", v)
+        _dump(out / "data" / f"effects-{hid}.json", effects)
         market = [round(s / n, 4) if n else None for s, n in prof.get("market", [])]
-        _dump(out / "data" / f"market-{hid}.json", {"cells": market, "n": [n for _, n in prof.get("market", [])]})
+        _dump(out / "data" / f"market-{hid}.json", {"cells": market, "n": [n for _, n in prof.get("market", [])],
+                                                        "report": report})
         houses_meta.append({"id": hid, "name": h["name"], "cut": cut, "snapshot": snap_ts, "items": len(index_rows)})
 
+    _dump(out / "data" / "patches.json", patches)
     _dump(out / "data" / "items.json", {k: items[k][:4] for k in used if k in items})
     _dump(out / "data" / "meta.json", {
         "generated": now, "houses": houses_meta, "shards": SHARDS, "region": cfg["region"],

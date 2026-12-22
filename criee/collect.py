@@ -9,6 +9,7 @@ import os
 import sys
 import time
 import tomllib
+from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 from statistics import median
@@ -16,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from . import history
 from . import items as items_mod
+from . import patches
 from .api import ApiError, Blizzard, parse_http_date
 from .market import Lot, normalize, summarize
 from .sales import estimate
@@ -142,7 +144,7 @@ def main(argv=None) -> int:
     store = Store(args.data)
     meta = store.meta()
     api = Blizzard(cfg["region"])
-    changed, failed = [], []
+    changed, failed, added = [], [], 0
     for h in [] if args.site_only else cfg["houses"]:
         try:
             got = fetch_house(api, cfg, h["id"], meta)
@@ -166,8 +168,15 @@ def main(argv=None) -> int:
         print(f"{h['name']} ({h['id']}) : relevé du {utc(ts):%Y-%m-%d %H:%M} UTC, {len(lots)} enchères, {len(summary)} objets")
 
     if changed:
+        try:
+            entries = patches.refresh(store.patches())
+            store.save_patches(entries)
+            print(f"patchs : {len(entries)} lignes, la dernière du {entries[0]['date']}")
+        except Exception as e:      # facultatif : on garde la version précédente
+            print(f"patchs : page illisible pour l'instant ({e})")
+    if changed or (meta.get("items_left") and not args.site_only):
         items = store.items()
-        wanted = set()
+        wanted = Counter()          # les objets les plus vendus d'abord
         for h in cfg["houses"]:
             _, lots = store.prev(h["id"])
             wanted.update(l.item for l in lots)
@@ -175,7 +184,9 @@ def main(argv=None) -> int:
                                  cfg["items"]["max_new_per_run"], cfg["items"]["threads"])
         store.save_items(items)
         print(f"objets : {added} ajoutés, {len([k for k in items if k != '_missing'])} connus")
-        meta["last_run"] = int(time.time())
+        meta["items_left"] = sum(1 for i in wanted if str(i) not in items and str(i) not in items["_missing"])
+        if changed:
+            meta["last_run"] = int(time.time())
         store.save_meta(meta)
     print(f"appels API : {api.calls}")
 
@@ -186,7 +197,7 @@ def main(argv=None) -> int:
     out = os.environ.get("GITHUB_OUTPUT")
     if out and not args.site_only:
         with open(out, "a") as f:
-            f.write(f"changed={'true' if changed else 'false'}\n")
+            f.write(f"changed={'true' if changed or added else 'false'}\n")
     # une panne courte de Blizzard ne mérite pas un e-mail d'échec toutes les 10 minutes
     stale = time.time() - int(meta.get("last_run", 0)) > 6 * 3600
     return 1 if failed and not changed and stale else 0

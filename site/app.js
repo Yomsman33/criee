@@ -3,11 +3,11 @@
 
 const VERDICT = {
   maintenant: "Vends maintenant",
-  vite: "Vends vite, ça baisse",
+  vite: "Vends vite",
   attends: "Attends",
   stable: "Prix stable : vends quand tu veux",
-  correct: "Prix correct",
-  insuffisant: "Données insuffisantes",
+  correct: "Prix normal",
+  insuffisant: "Pas assez de volume",
   marchand: "Vends au marchand",
   seul: "Personne n'en vend",
 };
@@ -52,7 +52,7 @@ function axisMoney(c) {
   if (c >= 100) return (c / 100).toLocaleString("fr-FR", { maximumFractionDigits: c >= 1000 ? 0 : 1 }) + " pa";
   return Math.round(c) + " pc";
 }
-const pct = (v, digits = 0) => v === null || v === undefined ? "–" : `${v > 0 ? "+" : ""}${(v * 100).toFixed(digits).replace(".", ",")} %`;
+const pct = (v, digits = 0) => v === null || v === undefined ? "–" : `${v > 0 ? "+" : ""}${(v * 100).toFixed(digits).replace(".", ",")}\u00a0%`;
 const num = (v) => v === null || v === undefined ? "–" : Number(v).toLocaleString("fr-FR", { maximumFractionDigits: 1 });
 function ago(ts) {
   const m = Math.round((Date.now() / 1000 - ts) / 60);
@@ -102,6 +102,9 @@ async function shard(id) {
   if (!S.shards[k]) S.shards[k] = await getJSON(`data/series/${k}.json`);
   return S.shards[k][id];
 }
+const extra = async (name) => { const k = "x/" + name; if (!S.shards[k]) S.shards[k] = await getJSON(`data/${name}.json`); return S.shards[k]; };
+const ten = (v) => Math.min(9, Math.max(1, Math.round(v * 10)));
+const signed = (v, d = 0) => `<span class="${v > 0.005 ? "up" : v < -0.005 ? "down" : ""}">${pct(v, d)}</span>`;
 const house = () => S.meta.houses.find((h) => h.id === S.house) || S.meta.houses[0];
 
 function renderHouses() {
@@ -286,29 +289,45 @@ const COL = {
   net: { t: "Net / unité", cls: "num", f: (r) => money(r.net) },
   med30: { t: "Médiane 30 j", cls: "num hide-sm", f: (r) => money(r.med30) },
   trend: { t: "Tendance", cls: "num", f: (r) => `<span class="${r.trend > 0 ? "up" : r.trend < 0 ? "down" : ""}">${pct(r.trend)}</span>` },
+  move: { t: "Prévu à 2-6 j", cls: "num", f: (r) => r.fc ? signed(r.fc[2]) : "–" },
+  odds: { t: "Réussite", cls: "num hide-sm", f: (r) => r.fc ? `${Math.round(100 * Math.max(r.fc[0], r.fc[1]))} %` : "–" },
+  qty: { t: "En vente", cls: "num hide-sm", f: (r) => num(r.qty) },
   sold: { t: "Ventes / jour", cls: "num hide-sm", f: (r) => num(r.sold_day) },
 };
 
 function viewHome() {
   setTab("home");
-  const ok = S.rows.filter((r) => r.conf >= 1 && r.min);
-  const value = (r) => (r.net || 0) * Math.max(1, Math.min(r.sold_day || 1, 50));
-  const now = ok.filter((r) => r.verdict === "maintenant").sort((a, b) => value(b) - value(a)).slice(0, 15);
-  const fast = ok.filter((r) => r.verdict === "vite").sort((a, b) => (a.trend || 0) - (b.trend || 0)).slice(0, 10);
-  const wait = ok.filter((r) => r.verdict === "attends" && r.target && r.min)
-    .sort((a, b) => b.target / b.min - a.target / a.min).slice(0, 10);
+  const ok = S.rows.filter((r) => r.fc && r.min);
+  // valeur en jeu : ce que le conseil change, sur une quantité vendable raisonnable
+  const stake = (r) => Math.abs(r.fc[2]) * r.mkt * Math.min(r.sold_day || r.qty / 20, 40) * (Math.max(r.fc[0], r.fc[1]) - 0.4);
+  const top = (v, n) => ok.filter((r) => v.includes(r.verdict)).sort((a, b) => stake(b) - stake(a)).slice(0, n);
   const h = house();
   return `${startBanner()}
   <div class="card"><h2>Hôtel des ventes ${esc(h.name)}</h2>
     <p class="note" style="margin:0">${num(h.items)} objets suivis · commission ${Math.round(h.cut * 100)} % · relevé ${ago(h.snapshot)}.
     Cherche un objet en haut, ou ajoute tes objets à <a href="#/liste">ta liste</a> pour suivre leur meilleur moment de vente.</p></div>
-  <div class="card"><h2>Bon moment pour vendre</h2><p class="note">Prix actuel parmi les plus hauts des 30 derniers jours.</p>
-    ${table(now, [COL.name, COL.min, COL.net, COL.med30, COL.sold])}</div>
-  <div class="grid g2">
-    <div class="card"><h2>Ça baisse : vends vite</h2>${table(fast, [COL.name, COL.min, COL.trend])}</div>
-    <div class="card"><h2>Mieux vaut attendre</h2><p class="note">Prix actuel bas par rapport au mois.</p>
-      ${table(wait, [COL.name, COL.min, { t: "Visé", cls: "num", f: (r) => money(r.target) }])}</div>
-  </div>`;
+  <div class="card"><h2>Bon moment pour vendre</h2>
+    <p class="note">Le prix baisse en général dans les jours suivants. « Réussite » : part des cas semblables où c'est arrivé.</p>
+    ${table(top(["vite", "maintenant"], 20), [COL.name, COL.min, COL.net, COL.move, COL.odds, COL.qty])}</div>
+  <div class="card"><h2>Mieux vaut attendre</h2><p class="note">Prix plus bas que d'habitude, qui remonte en général dans les jours suivants.</p>
+    ${table(top(["attends"], 20), [COL.name, COL.min, { t: "Visé", cls: "num", f: (r) => money(r.target) }, COL.move, COL.odds, COL.qty])}</div>`;
+}
+
+async function viewPatches() {
+  setTab("patchs");
+  const [list, eff] = await Promise.all([extra("patches"), extra(`effects-${S.house}`)]);
+  if (!list.length) return '<div class="card"><h2>Patchs</h2><p class="empty">Les notes de patch n\'ont pas encore été lues.</p></div>';
+  let html = "", day = null;
+  list.forEach((e, n) => {
+    if (e.date !== day) { html += `${day ? "</div>" : ""}<div class="card"><h2>${dateFr(e.date)}</h2>`; day = e.date; }
+    const w = (id) => Math.abs(eff[n][id] || 0) * Math.log10(10 + (S.byId.get(id)?.qty || 0));
+    const pick = (ids, k) => ids.filter((id) => S.byId.has(id)).sort((a, b) => w(b) - w(a)).slice(0, k);
+    const chips = [...e.ids.filter((id) => S.byId.has(id)), ...pick(e.wide, 8)]
+      .map((id) => `<span class="pchip">${itemLink(id)}${eff[n][id] != null ? signed(eff[n][id]) : ""}</span>`).join("");
+    html += `<div class="patch">${e.section ? `<div class="note">${esc(e.section)}</div>` : ""}<p lang="en">${esc(e.text)}</p>${chips ? `<div class="pchips">${chips}</div>` : ""}</div>`;
+  });
+  return `<div class="card"><h2>Veille des patchs</h2><p class="note" style="margin:0">Lignes des <a href="https://worldofwarcraft.blizzard.com/en-us/news/24315281" target="_blank" rel="noopener">notes officielles de Blizzard</a> qui touchent des objets de l'HV.
+    Le pourcentage compare le prix médian des 4 jours suivants à celui des 4 jours précédents à l'HV ${esc(house().name)}. D'autres causes peuvent jouer en même temps.</p></div>${html}</div>`;
 }
 
 function viewList() {
@@ -333,11 +352,28 @@ function viewMoves() {
   </div>`;
 }
 
+/* bulletin de notes du modèle : ce qu'il prévoyait, ce qui est arrivé */
+function reportCard(m) {
+  const rep = m.report || [];
+  if (!rep.length) return "";
+  const range = (r) => r.lo == null ? `moins de ${pct(r.hi)}` : r.hi == null ? `plus de ${pct(r.lo)}` : `${pct(r.lo)} à ${pct(r.hi)}`;
+  const part = (family, title) => {
+    const rows = rep.filter((r) => r.family === family);
+    return rows.length ? `<div><h3>${title}</h3>${table(rows, [
+      { t: "Prévision", f: range }, { t: "A baissé", cls: "num", f: (r) => Math.round(r.down * 100) + " %" },
+      { t: "A monté", cls: "num", f: (r) => Math.round(r.up * 100) + " %" }, { t: "Variation médiane", cls: "num", f: (r) => signed(r.move) },
+      { t: "Cas", cls: "num hide-sm", f: (r) => num(r.n) }])}</div>` : "";
+  };
+  return `<div class="card"><h2>Les prévisions sont-elles fiables ?</h2>
+    <p class="note">Chaque jour passé, le modèle a prévu le prix des 2 à 6 jours suivants avec seulement ce qui était connu ce jour-là. Voici ce qui est vraiment arrivé.</p>
+    <div class="grid g2">${part("gros", "Matériaux et consommables, gros volume")}${part("petit", "Matériaux et consommables, petit volume")}${part("equip", "Équipement")}</div></div>`;
+}
+
 async function viewMarket() {
   setTab("marche");
   const m = await getJSON(`data/market-${S.house}.json`);
   const vals = m.cells.filter((v) => v != null);
-  if (vals.length < 24) return `${startBanner()}<div class="card"><h2>Carte du marché</h2><p class="empty">Il faut quelques jours de relevés pour remplir la carte.</p></div>`;
+  if (vals.length < 24) return `${reportCard(m)}<div class="card"><h2>Carte du marché</h2><p class="empty">Il faut quelques jours de relevés pour remplir la carte.</p></div>`;
   const mn = Math.min(...vals), mx = Math.max(...vals), span = mx - mn || 1;
   let html = '<div class="heat"><div></div>';
   for (let hh = 0; hh < 24; hh++) html += `<div>${hh % 3 === 0 ? hh + "h" : ""}</div>`;
@@ -352,7 +388,7 @@ async function viewMarket() {
     }
   }
   html += "</div>";
-  return `${startBanner()}<div class="card"><h2>Quand le marché est-il le plus cher ?</h2>
+  return `${reportCard(m)}<div class="card"><h2>Quand le marché est-il le plus cher ?</h2>
     <p class="note">Pour chaque jour et chaque heure (heure de Paris) : prix médian de tous les objets par rapport à leur médiane de la semaine. Plus c'est clair, plus les prix sont hauts à ce moment-là.</p>${html}</div>`;
 }
 
@@ -365,19 +401,30 @@ async function viewItem(id) {
   if (!r) return `<div class="card"><h2>${esc(info.name)}</h2><p class="empty">Aucune donnée pour cet objet à l'HV ${esc(house().name)}.</p></div>`;
   const sh = await shard(id) || {};
   const h = house();
+  const notes = (sh.patches || []).length ? await Promise.all([extra("patches"), extra(`effects-${S.house}`)]) : null;
+  const patchCard = notes ? `<div class="card"><h2>Patchs</h2>${sh.patches.slice(0, 8).map((n) => {
+    const e = notes[0][n], v = notes[1][n][id];
+    return `<div class="patch"><div class="note">${dateFr(e.date)}${e.section ? " · " + esc(e.section) : ""}${e.ids.includes(id) ? "" : " · vise ce type d'objet"}</div><p lang="en">${esc(e.text)}</p>${v != null ? `<div>Prix après ce patch : <b>${signed(v)}</b></div>` : ""}</div>`;
+  }).join("")}<p class="note">Prix médian des 4 jours suivants par rapport aux 4 jours précédents. Notes officielles de Blizzard, en anglais.</p></div>` : "";
+  const fresh = notes && sh.patches.map((n) => [notes[0][n], notes[1][n][id]])
+    .find(([e, v]) => Date.now() - Date.parse(e.date) < 14 * 86400000 && Math.abs(v || 0) >= 0.12);
+  const alert = fresh ? `<div class="warn">Le prix a changé de ${pct(fresh[1])} autour du patch du ${dateFr(fresh[0].date)} : l'ancien niveau peut ne pas revenir.</div>` : "";
+
+  const [down, up, move, cases] = r.fc || [];
+  const past = r.fc ? ` (${num(cases)} cas vérifiés). Prévu pour lui : ${pct(move)} d'ici 2 à 6 jours` : "";
   const why = {
-    maintenant: `Le prix actuel est plus haut que ${Math.round((r.pct || 0) * 100)} % des jours du dernier mois.`,
+    maintenant: `Dans des situations semblables, le prix a baissé ${ten(down)} fois sur 10${past}.`,
     vite: r.med7 < 0.93 * r.med30
       ? `Le prix glisse depuis plusieurs semaines : ${moneyTxt(r.med7)} en médiane cette semaine, ${moneyTxt(r.med30)} sur le mois. Attendre risque de te coûter.`
       : `Le prix baisse (${pct(r.trend)} en 3 jours) et il y a plus d'offre que d'habitude.`,
-    attends: `Le prix du marché est bas pour le mois : ${moneyTxt(r.mkt)}, contre ${moneyTxt(r.target)} en temps normal.`,
+    attends: `Dans des situations semblables, le prix a remonté ${ten(up)} fois sur 10${past}.`,
     stable: "Le prix bouge très peu d'un jour à l'autre.",
-    correct: "Le prix est dans la moyenne du mois.",
-    insuffisant: "Il faut au moins 7 jours de relevés pour juger le prix.",
+    correct: r.fc && fresh && up >= 0.58 ? "Le prix est bas, mais un patch récent l'a fait chuter : attendre une remontée serait un pari." : r.fc ? `Rien à gagner à attendre ni à se presser : le prix a baissé ${ten(down)} fois sur 10 et monté ${ten(up)} fois sur 10 dans des situations semblables.` : "Le prix est dans la moyenne du mois.",
+    insuffisant: "Trop peu d'exemplaires en vente, ou objet trop récent, pour prévoir le prix. Le prix conseillé se base sur les enchères du moment.",
     marchand: `À l'HV, une fois la commission (${Math.round(h.cut * 100)} %) et le dépôt payés, tu gagnerais moins que chez le marchand (${moneyTxt(info.sp)}).`,
     seul: "Aucune enchère en ce moment : tu fixes le prix. Le conseil se base sur la médiane du mois.",
   }[r.verdict] || "";
-  const slots = sh.slots || {};
+  const slots = r.vol != null && r.vol >= 0.15 ? {} : sh.slots || {};     // prix trop instable : créneau sans valeur
   const slotTxt = [
     slots.hour != null ? `meilleure heure : <b>${slots.hour} h</b> (${pct(slots.hour_gain, 1)})` : null,
     slots.day != null ? `meilleur jour : <b>${DAYS_LONG[slots.day]}</b> (${pct(slots.day_gain, 1)})` : null,
@@ -394,6 +441,7 @@ async function viewItem(id) {
       <div class="big">${r.verdict === "marchand" ? `Vends-le au marchand : ${money(info.sp)}` : r.verdict === "attends" && r.target ? `Attends, vise ${money(r.target)}` : r.price ? `Mets-le à ${money(r.price)}` : VERDICT[r.verdict]}</div>
       <div class="why">${why}</div>
       ${r.verdict === "attends" && r.price ? `<div>Si tu veux vendre tout de suite : ${money(r.price)}, soit <b>${money(r.net)}</b> net par unité.</div>` : r.net && r.verdict !== "marchand" ? `<div>Il te reste <b>${money(r.net)}</b> par unité une fois la commission payée.</div>` : ""}
+      ${alert}
       <div class="note">Confiance ${CONF[r.conf]}${confDots(r.conf)} · ${sh.ndays || 0} jour${(sh.ndays || 0) > 1 ? "s" : ""} d'historique${slotTxt ? " · " + slotTxt : ""}</div>
     </div>
     <div class="card kv">
@@ -421,6 +469,7 @@ async function viewItem(id) {
     </div>
     <div class="card"><h2>En vente maintenant</h2>${bookTable(sh.book || [], r.qty)}${sh.gear ? '<p class="note">Équipement : les versions à bonus aléatoire (« of the Bear »…) partagent le même numéro et sont mélangées ici. Compare avec ta version en jeu.</p>' : ""}</div>
   </div>
+  ${patchCard}
   <div class="card"><h2>Calculette</h2>
     <div class="calc">
       <label>Quantité<input id="c-qty" type="number" min="1" value="${store.get("calcq", 20)}"></label>
@@ -523,6 +572,7 @@ async function route() {
     if (page === "objet") out = await viewItem(Number(arg));
     else if (page === "liste") out = viewList();
     else if (page === "mouvements") out = viewMoves();
+    else if (page === "patchs") out = await viewPatches();
     else if (page === "marche") out = await viewMarket();
     else out = viewHome();
     if (typeof out === "string") out = { html: out };

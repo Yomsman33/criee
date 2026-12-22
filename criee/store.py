@@ -5,6 +5,7 @@ daily/{hv}/{AAAA-MM-JJ}.csv.gz         résumé par objet et par jour, gardé lo
 import/{hv}/{AAAA-MM-JJ}.csv.gz        historique importé (voir history.py), utilisé si le jour n'est pas dans daily/
 state/prev-{hv}.json.gz                dernier relevé brut compact (pour estimer les ventes)
 state/profiles-{hv}.json.gz            profils cumulés heure / jour de la semaine
+state/patches.json.gz                  notes de patch officielles, ligne par ligne
 state/meta.json                        Last-Modified, dates de relevés
 items.json.gz                          nom, qualité, prix marchand, icône des objets
 """
@@ -83,6 +84,12 @@ class Store:
         p = self.root / "state" / "meta.json"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(meta, indent=1, sort_keys=True))
+
+    def patches(self) -> list[dict]:
+        return read_json_gz(self.root / "state" / "patches.json.gz", []) or []
+
+    def save_patches(self, entries: list[dict]):
+        write_json_gz(self.root / "state" / "patches.json.gz", entries)
 
     # -- objets -----------------------------------------------------------------------------
     def items(self) -> dict:

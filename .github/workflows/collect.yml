@@ -74,7 +74,9 @@ jobs:
 
       - name: Construire le site
         if: steps.run.outputs.changed == 'true' || inputs.rebuild
-        run: python -m criee.collect --data data --site public --site-only
+        run: |
+          pip install --quiet --disable-pip-version-check numpy || echo "::warning::numpy indisponible, site sans prévision"
+          python -m criee.collect --data data --site public --site-only
 
       - name: Préparer le site
         if: steps.run.outputs.changed == 'true' || inputs.rebuild

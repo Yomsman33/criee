@@ -8,7 +8,7 @@ from .api import ApiError, Blizzard
 
 QUALITY = {"POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4, "LEGENDARY": 5, "ARTIFACT": 6, "HEIRLOOM": 7}
 RETRY_MISSING_AFTER = 7 * 86400
-TIME_BUDGET = 480      # s : au-delà, on finira au prochain relevé
+TIME_BUDGET = 420      # s : au-delà, on finira au prochain relevé
 MAX_ERRORS = 40        # API des objets en panne : on n'insiste pas
 
 
@@ -52,11 +52,11 @@ def fetch_one(api: Blizzard, item_id: int, locale: str) -> list | None:
     return None
 
 
-def update(api: Blizzard, items: dict, wanted: set[int], locale: str, max_new: int, threads: int) -> int:
+def update(api: Blizzard, items: dict, wanted: dict[int, int], locale: str, max_new: int, threads: int) -> int:
     """Complète `items` (clé = id en texte). Renvoie le nombre d'objets ajoutés."""
     missing = items.setdefault("_missing", {})
     now = int(time.time())
-    todo = [i for i in sorted(wanted)
+    todo = [i for i in sorted(wanted, key=lambda i: -wanted[i])
             if str(i) not in items and now - int(missing.get(str(i), 0)) > RETRY_MISSING_AFTER][:max_new]
     if not todo:
         return 0

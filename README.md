@@ -4,7 +4,8 @@ Historique des prix de l'hôtel des ventes de **WoW Forever** et conseils de ven
 
 Un robot GitHub relève l'HV grâce à l'API officielle de Blizzard (six vérifications par heure, Blizzard publiant environ une fois par heure), garde l'historique et publie un site (GitHub Pages), consultable aussi sur téléphone. Pour chaque objet, le site affiche :
 
-- un **conseil** : « Vends maintenant », « Attends (vise X) », « Vends vite, ça baisse », « Prix stable », « Vends au marchand »… ;
+- un **conseil** (« Vends maintenant », « Attends, vise X », « Vends vite », « Vends au marchand »…) tiré d'un modèle de prévision, avec son **taux de réussite réel** sur les cas passés ;
+- une **veille des patchs** : les lignes des notes officielles qui touchent chaque objet, et l'effet mesuré sur son prix ;
 - un **prix conseillé** et ce qu'il te reste une fois la commission payée (5 % à l'HV de faction, 15 % au Blackwater) ;
 - la **courbe** sur 7, 30 ou 90 jours : prix du marché, plus bas, médiane 7 jours, ventes estimées, plancher du prix marchand ;
 - **quand vendre** : prix selon l'heure et le jour de la semaine, ventes selon l'heure ;
@@ -14,6 +15,7 @@ Un robot GitHub relève l'HV grâce à l'API officielle de Blizzard (six vérifi
 ## Limites à connaître
 
 - **L'historique de départ vient d'[Umbral Market](https://umbralmarket.com/forever)** (Data by Umbral Market) : prix et stock jour par jour depuis le 10 novembre 2026, importés une seule fois. Les ventes et les prix selon l'heure, eux, partent du premier relevé de Criée. Ces données ne doivent être ni revendues ni republiées comme un flux de prix. Pour s'en passer : `umbral = false` dans `config.toml`.
+- **Les prévisions sont des probabilités**, apprises sur quelques semaines d'un serveur jeune. Les baisses sont bien plus sûres que les hausses, et un patch peut tout changer du jour au lendemain.
 - **Les ventes sont estimées** en comparant deux relevés : une annulation peut passer pour une vente. Elles sont affichées comme des estimations.
 - **Équipement à bonus aléatoire** (« of the Bear », « of the Eagle »…) : toutes les versions partagent le même numéro d'objet et sont mélangées. Pour ces objets, compare avec les enchères en jeu.
 - **L'API de WoW Forever n'est pas documentée** par Blizzard : elle peut changer. Le dépôt contient un diagnostic (`Diagnostic de l'API`) pour vérifier ce qu'elle renvoie.
@@ -71,6 +73,8 @@ API Blizzard ──(chaque heure)──▶ criee/collect.py ──▶ branche da
 - `criee/market.py` : lecture des enchères, prix le plus bas, **prix du marché** (prix moyen des 15 % d'unités les moins chères, peu sensible aux appâts), carnet d'offres.
 - `criee/sales.py` : **ventes estimées** entre deux relevés (lot entamé = vente certaine ; lot disparu alors qu'un lot moins cher est resté = annulé ; enchère qui ne pouvait pas expirer = vendue ou annulée, pondérée par son prix…).
 - `criee/history.py` : import unique de l'historique d'Umbral Market.
+- `criee/model.py` : prévision à 2-6 jours (retour à la normale, stock, variabilité), réentraînée à chaque relevé et notée sur des jours qu'elle n'a pas vus. Le bilan est affiché dans l'onglet Marché.
+- `criee/patches.py` : lecture des notes de patch officielles et lien avec les objets.
 - `criee/store.py` : historique heure par heure (14 jours), jour par jour (400 jours), profils cumulés heure / jour de la semaine. La branche `data` ne garde qu'un commit, pour que le dépôt ne grossisse pas.
 - `criee/indicators.py` : médianes 7 et 30 jours, centile, tendance, variabilité, écoulement, **conseil** et **prix conseillé** (jamais sous le prix marchand + commission + dépôt).
 - `site/` : le site, en JavaScript sans dépendance.

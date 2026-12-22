@@ -84,20 +84,49 @@ def days(values, sold=10):
 
 
 def test_verdicts():
-    high = analyze(days([100 + (i % 5) for i in range(30)]), Cur(120, 125, 100, [[120, 50]]), 10, 0.05, CFG)
-    assert high["verdict"] == "maintenant" and high["conf"] == 3
-    low = analyze(days([100 + (i % 7) * 3 for i in range(30)]), Cur(80, 85, 100, [[80, 50]]), 10, 0.05, CFG)
-    assert low["verdict"] == "attends" and low["target"]
-    slide = analyze(days([round(150 * 0.985 ** i) for i in range(30)]), Cur(94, 94, 100, [[94, 50]]), 1, 0.05, CFG)
-    assert slide["verdict"] == "vite"                   # baisse lente et continue : ne pas conseiller d'attendre
-    vendor = analyze(days([100] * 30), Cur(100, 100, 100, [[100, 50]]), 98, 0.05, CFG)
-    assert vendor["verdict"] == "marchand"
-    flat = analyze(days([100 + (i % 2) for i in range(30)]), Cur(100, 100, 100, [[100, 50]]), 1, 0.05, CFG)
-    assert flat["verdict"] == "stable"
-    young = analyze(days([100] * 3), Cur(100, 100, 100, [[100, 50]]), 1, 0.05, CFG)
-    assert young["verdict"] == "insuffisant" and young["conf"] == 0
+    cur = Cur(100, 100, 100, [[100, 50]])
+    hist = days([100 + (i % 5) for i in range(30)])
+    run = lambda fc, c=cur, sp=1: analyze(hist, c, sp, 0.05, CFG, fc=fc)
+    v = run({"down": 0.9, "up": 0.08, "move": -0.5, "n": 800})
+    assert v["verdict"] == "vite" and v["conf"] == 3
+    v = run({"down": 0.7, "up": 0.25, "move": -0.1, "n": 800})
+    assert v["verdict"] == "maintenant" and v["conf"] == 2
+    v = run({"down": 0.25, "up": 0.7, "move": 0.12, "n": 800})
+    assert v["verdict"] == "attends" and v["target"] == 112
+    assert run({"down": 0.4, "up": 0.4, "move": 0.0, "n": 800})["verdict"] in ("correct", "stable")
+    assert run(None)["verdict"] == "insuffisant" and run(None)["conf"] == 0
+    assert run(None, sp=98)["verdict"] == "marchand"
+    assert run(None, c=None)["verdict"] == "seul"
     capped = analyze(days([100 + (i % 3) for i in range(30)], sold=10000), Cur(100, 100, 30, [[100, 10], [400, 20]]), 1, 0.05, CFG)
     assert capped["price"] <= 105                       # plafonné à 5 % au-dessus du marché
+
+
+def test_model_learns_reversion_without_peeking():
+    import numpy as np
+    from criee.model import forecast
+    rng = np.random.default_rng(3)
+    n, T = 400, 45
+    base = rng.uniform(5, 9, n)[:, None]
+    dev = np.zeros((n, T))
+    for t in range(1, T):                               # écarts qui se résorbent
+        dev[:, t] = 0.5 * dev[:, t - 1] + rng.normal(0, 0.15, n)
+    dev[0, -1], dev[1, -1] = 0.6, -0.6
+    P, Q = np.exp(base + dev), np.full((n, T), 200.0)
+    fc, report = forecast(P, Q, np.zeros(n, bool))
+    assert fc[0]["down"] > 0.85 and fc[0]["move"] < -0.15
+    assert fc[1]["up"] > 0.85 and fc[1]["move"] > 0.15
+    assert report and all(r["n"] >= 40 for r in report)
+    # marché purement aléatoire : le bilan ne doit rien prétendre savoir
+    P = np.exp(base + np.cumsum(rng.normal(0, 0.1, (n, T)), 1))
+    _, report = forecast(P, Q, np.zeros(n, bool))
+    assert all(max(r["down"], r["up"]) < 0.68 for r in report if r["n"] > 300)
+
+
+def test_patch_effect():
+    from criee.site import patch_effect
+    prices = {f"2026-12-{d:02d}": (100 if d < 11 else 60) for d in range(1, 20)}
+    assert abs(patch_effect(prices, "2026-12-11", "2026-12-19") + 0.4) < 1e-9
+    assert patch_effect(prices, "2026-12-19", "2026-12-19") is None
 
 
 def test_store_rollup_and_purge(tmp_path):
@@ -146,3 +175,25 @@ def test_old_prices_are_not_last_30_days():
     series += [{"date": "x", "min": None, "mkt": None, "qty": 0, "sold": 0, "n": 0, "full": True}] * 30
     a = analyze(series, Cur(100, 100, 1, [[100, 1]]), 0, 0.05, CFG)
     assert a["med30"] is None and a["conf"] == 0 and a["sold_day"] == 0
+
+
+def test_patch_notes_are_parsed_and_linked():
+    from criee.patches import link_items, parse
+    html = """<div><p>Intro.</p><script>var x = "December 1, 2026";</script>
+    <h3><strong>December 17, 2026</strong></h3><p><strong>Professions</strong></p>
+    <ul><li>Herbalism<ul><li>Herb nodes now yield twice as many herbs.</li></ul></li>
+    <li>All enemies that drop mana potions now drop mana potions twice as often.</li></ul><hr>
+    <p><strong>December 11, 2026</strong></p><p><strong>Alchemy</strong></p>
+    <ul><li>Major Mana Potion now requires 2 Dreamfoil (was 3) and 1 Icecap (was 2).
+    <ul><li><em>Developers’ notes: Black Lotus stays.</em></li></ul></li>
+    <li>Greater Mageblood Elixir now requires 1 Arthas’ Tears (was 2).</li><li>Fixed a quest.</li></ul></div>"""
+    e = parse(html)
+    assert [x["date"][-2:] for x in e] == ["17", "17", "11", "11", "11"]
+    assert e[0]["section"] == "Professions · Herbalism" and e[2]["section"] == "Alchemy"
+    items = {"1": ["Major Mana Potion", 1, 0, None, "Consumable"], "2": ["Dreamfoil", 1, 0, None, "Trade Goods"],
+             "3": ["Icecap", 1, 0, None, "Trade Goods"], "4": ["Mana Potion", 1, 0, None, "Consumable"],
+             "5": ["Arthas' Tears", 1, 0, None, "Trade Goods"], "6": ["Fixed", 1, 0, None, "Armor"], "_missing": {}}
+    out = link_items(e, items)
+    assert len(out) == 4
+    assert out[0]["wide"] == [2, 3, 5] and out[1]["wide"] == [1, 4]
+    assert out[2]["ids"] == [1, 2, 3] and out[3]["ids"] == [5]

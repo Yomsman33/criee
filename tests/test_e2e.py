@@ -39,6 +39,12 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         STATE["calls"].append(u.path)
+        if u.path == "/patches":
+            body = b"<h3>December 11, 2025</h3><p>Alchemy</p><ul><li>Item 2589 now requires 2 Dreamfoil.</li></ul>"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
         if u.path == "/umbral":
             assert q["region"] == ["eu"]
             if q["house"] == ["117"]:
@@ -82,6 +88,7 @@ def test_collector_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setenv("CRIEE_API_BASE", base)
     monkeypatch.setenv("CRIEE_TOKEN_URL", base + "/token")
     monkeypatch.setenv("CRIEE_HISTORY_URL", base + "/umbral")
+    monkeypatch.setenv("CRIEE_PATCH_URL", base + "/patches")
     monkeypatch.setenv("BLIZZARD_CLIENT_ID", "id")
     monkeypatch.setenv("BLIZZARD_CLIENT_SECRET", "secret")
     out = tmp_path / "gh_out"
@@ -118,12 +125,15 @@ def test_collector_end_to_end(tmp_path, monkeypatch):
 
     idx = json.loads((site / "data" / "index-111.json").read_text())
     row = dict(zip(idx["cols"], next(r for r in idx["rows"] if r[0] == 2589)))
-    assert row["min"] == 40 and row["conf"] >= 1 and row["med30"] == 43   # historique importé utilisé
+    assert row["min"] == 40 and row["med30"] == 43   # historique importé utilisé
     assert row["sold_day"] is None                                       # ventes inconnues avant Criée, pas 0
     assert STATE["calls"].count("/umbral") == 3                          # 111 une seule fois, 117 réessayé
     assert len(st.import_days(111)) == 40 and st.import_days(117) == []
+    pat = json.loads((site / "data" / "patches.json").read_text())
+    eff = json.loads((site / "data" / "effects-111.json").read_text())
+    assert pat[0]["ids"] == [2589] and abs(eff[0]["2589"]) < 0.2
     sh = json.loads((site / "data" / "series" / "111" / f"{2589 % 256}.json").read_text())["2589"]
-    assert len(sh["mk"]) == 41 and sh["s"][5] is None and "day" in sh["slots"]
+    assert len(sh["mk"]) == 41 and sh["s"][5] is None and "day" in sh["slots"] and sh["patches"] == [0]
     meta = json.loads((site / "data" / "meta.json").read_text())
     assert [h["id"] for h in meta["houses"]] == [111, 117]
 

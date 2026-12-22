@@ -65,15 +65,17 @@ def recommended_price(current, med7, sold_per_day, hours: int) -> int:
     return max(1, round(min(price, max(cap, start))) - 1)
 
 
-def analyze(days: list[dict], current, sell_price: int, cut: float, cfg: dict, hours: int = 24) -> dict:
+def analyze(days: list[dict], current, sell_price: int, cut: float, cfg: dict, hours: int = 24,
+            fc: dict | None = None, broken: bool = False) -> dict:
     """`days` : [{date, min, mkt, qty, sold, n, full}], un élément par jour du calendrier, du plus ancien au plus
     récent (dernier = aujourd'hui, partiel). mkt None : pas en vente ce jour-là ; sold None : aucun relevé.
-    `current` : résumé du dernier relevé (min, mkt, qty, book) ou None si l'objet n'est plus en vente."""
+    `current` : résumé du dernier relevé (min, mkt, qty, book) ou None si l'objet n'est plus en vente.
+    `fc` : prévision du modèle {down, up, move, n} ou None si l'objet est trop peu vendu pour être jugé.
+    `broken` : un patch récent a fait chuter le prix, l'ancien niveau n'est plus une référence."""
     mkts = [d["mkt"] for d in days]
     m30 = mkts[-30:]
     med7, med30 = _med(mkts[-7:]), _med(m30)
     ndays = sum(1 for v in m30 if v is not None)
-    nsnap = sum(d.get("n") or 0 for d in days[-30:])
     full = [d for d in days if d.get("full")]
     sold_days = [d["sold"] for d in full[-7:] if d.get("sold") is not None]
     sold_per_day = None
@@ -89,41 +91,28 @@ def analyze(days: list[dict], current, sell_price: int, cut: float, cfg: dict, h
     vol = volatility(m30)
     stock = (current.qty / qty_med) if current and qty_med else None
 
-    if ndays < 7 or nsnap < 20:
-        conf = 0
-    elif ndays < 14:
-        conf = 1
-    elif ndays < 28:
-        conf = 2
-    else:
-        conf = 3 if sold_per_day else 2
-
+    conf = 0
     floor = price_floor(sell_price, cut, cfg["deposit_rate_12h"], hours, cfg["expected_failures"])
     raw = recommended_price(current, med7, sold_per_day, hours) if current else (round(med30) if med30 else None)
     pstar = max(raw, floor) if raw else None
-
-    # glissade de fond : la semaine est nettement sous le mois et le prix ne remonte pas. Attendre coûterait.
-    slide = bool(med7 and med30 and cur_mkt and med7 < 0.93 * med30 and cur_mkt <= med7)
 
     target = None
     if raw is not None and sell_price and raw < floor:
         verdict = "marchand"
     elif current is None:
         verdict = "seul"
-    elif conf == 0:
-        verdict = "insuffisant"
-    elif slide or (tr is not None and tr < -0.08 and stock is not None and stock > 1.3):
-        verdict = "vite"
-    elif pct is not None and pct >= 0.7 and med30 and cur_mkt >= med30 * 1.02:
-        verdict = "maintenant"
-    elif pct is not None and pct <= 0.3 and med7 and med30 and cur_mkt <= min(med7, med30) * 0.95 \
-            and (tr is None or tr >= -0.08):
-        verdict = "attends"         # creux passager : la semaine et le mois sont tous deux plus hauts
-        target = round(min(med7, med30))
-    elif vol is not None and vol < 0.03:
-        verdict = "stable"
+    elif fc:            # ce qui s'est passé après des situations semblables (voir model.py)
+        hit = max(fc["down"], fc["up"])
+        conf = 3 if hit >= 0.78 and fc["n"] >= 200 else 2 if hit >= 0.65 else 1
+        if fc["down"] >= 0.62 and fc["move"] <= -0.05:
+            verdict = "vite" if fc["move"] <= -0.2 else "maintenant"
+        elif fc["up"] >= 0.58 and fc["move"] >= 0.04 and not broken:
+            verdict = "attends"
+            target = round(cur_mkt * (1 + fc["move"]))
+        else:
+            verdict = "stable" if vol is not None and vol < 0.03 else "correct"
     else:
-        verdict = "correct"
+        verdict, conf = "insuffisant", 0
 
     return {
         "med7": round(med7) if med7 else None, "med30": round(med30) if med30 else None,
@@ -132,6 +121,7 @@ def analyze(days: list[dict], current, sell_price: int, cut: float, cfg: dict, h
         "sold_day": round(sold_per_day, 1 if sold_per_day >= 1 else 2) if sold_per_day is not None else None, "conf": conf, "ndays": ndays,
         "floor": floor, "price": pstar, "net": math.floor(pstar * (1 - cut)) if pstar else None,
         "verdict": verdict, "target": target,
+        "fc": [round(fc["down"], 2), round(fc["up"], 2), round(fc["move"], 3), fc["n"]] if fc else None,
     }
 
 

@@ -148,3 +148,10 @@ main { max-width: 1100px; margin: 0 auto; padding: 1rem; min-height: 60vh; }
   .item-head h1 { font-size: 1.3rem; }
   .verdict .big { font-size: 1.4rem; }
 }
+
+.patch { padding: .6rem 0; border-top: 1px solid var(--line, #3a3020); }
+.patch p { margin: .15rem 0 .4rem; }
+.pchips { display: flex; flex-wrap: wrap; gap: .4rem .9rem; }
+.pchip { display: inline-flex; align-items: center; gap: .4rem; }
+.warn { margin: .5rem 0; padding: .5rem .7rem; border: 1px solid #7a5320; border-radius: 8px; background: #2a1d0c; color: #f0c27a; }
+.pchip a.name { display: inline-flex; align-items: center; gap: .4rem; }
