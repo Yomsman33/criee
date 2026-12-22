@@ -1,6 +1,7 @@
 """Construit le site statique (GitHub Pages) à partir de l'historique."""
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import time
@@ -89,6 +90,10 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
         shutil.rmtree(out)
     shutil.copytree(ROOT / "site", out)
     now = now or int(time.time())
+    page = out / "index.html"       # nouvelle adresse des fichiers à chaque version : pas d'ancien script en cache
+    v = hashlib.sha256((out / "app.js").read_bytes() + (out / "style.css").read_bytes()).hexdigest()[:10]
+    page.write_text(page.read_text(encoding="utf-8").replace('"app.js"', f'"app.js?v={v}"')
+                    .replace('"style.css"', f'"style.css?v={v}"'), encoding="utf-8")
     items = store.items()
     for i in cfg["items"].get("no_vendor", []):     # refusés par le marchand malgré un prix dans l'API
         if str(i) in items:
