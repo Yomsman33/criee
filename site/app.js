@@ -308,9 +308,9 @@ function viewHome() {
     Cherche un objet en haut, ou ajoute tes objets à <a href="#/liste">ta liste</a> pour suivre leur meilleur moment de vente.</p></div>
   <div class="card"><h2>Bon moment pour vendre</h2>
     <p class="note">Le prix baisse en général dans les jours suivants. « Réussite » : part des cas semblables où c'est arrivé.</p>
-    ${table(top(["vite", "maintenant"], 20), [COL.name, COL.min, COL.net, COL.move, COL.odds, COL.qty])}</div>
+    ${table(top(["vite", "maintenant"], 20), [COL.name, COL.min, { ...COL.net, cls: "num hide-sm" }, COL.move, COL.odds, COL.qty])}</div>
   <div class="card"><h2>Mieux vaut attendre</h2><p class="note">Prix plus bas que d'habitude, qui remonte en général dans les jours suivants.</p>
-    ${table(top(["attends"], 20), [COL.name, COL.min, { t: "Visé", cls: "num", f: (r) => money(r.target) }, COL.move, COL.odds, COL.qty])}</div>`;
+    ${table(top(["attends"], 20), [COL.name, COL.min, { t: "Visé", cls: "num", f: (r) => money(r.target) }, { ...COL.move, cls: "num hide-sm" }, COL.odds, COL.qty])}</div>`;
 }
 
 async function viewPatches() {
