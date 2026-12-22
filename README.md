@@ -12,6 +12,12 @@ Un robot GitHub relève l'HV grâce à l'API officielle de Blizzard (six vérifi
 - les **enchères en cours** (avec les « murs » de prix) et une **calculette** (commission, dépôt, comparaison avec le marchand) ;
 - **Ma liste** (objets suivis), **Mouvements** (plus fortes hausses et baisses) et **Marché** (carte jour × heure).
 
+## L'addon
+
+[**Criee.zip**](https://yomsman33.github.io/criee/addon/Criee.zip) affiche ces prix et ces conseils en jeu : au survol d'un objet, dans une fenêtre (`/criee`) qui trie tes sacs, et par un bouton « Mettre ce prix » à l'HV. Extrais tout le zip, puis lance `Installer Criee.cmd` (PC) ou `Installer Criee Mac.command` (Mac) ; les détails sont dans `LISEZMOI.txt`.
+
+Un addon ne peut pas aller sur Internet. L'installeur crée donc une petite tâche qui télécharge les nouveaux prix toutes les 10 minutes. En jeu, ils se rechargent tout seuls : WoW relit un addon « à la demande » sur le disque quand il le charge, une seule fois par session, d'où les 20 emplacements `Criee_MAJ01` à `Criee_MAJ20`, consommés un par un.
+
 ## Limites à connaître
 
 - **L'historique de départ vient d'[Umbral Market](https://umbralmarket.com/forever)** (Data by Umbral Market) : prix et stock jour par jour depuis le 10 novembre 2026, importés une seule fois. Les ventes et les prix selon l'heure, eux, partent du premier relevé de Criée. Ces données ne doivent être ni revendues ni republiées comme un flux de prix. Pour s'en passer : `umbral = false` dans `config.toml`.
@@ -77,6 +83,7 @@ API Blizzard ──(chaque heure)──▶ criee/collect.py ──▶ branche da
 - `criee/patches.py` : lecture des notes de patch officielles et lien avec les objets.
 - `criee/store.py` : historique heure par heure (14 jours), jour par jour (400 jours), profils cumulés heure / jour de la semaine. La branche `data` ne garde qu'un commit, pour que le dépôt ne grossisse pas.
 - `criee/indicators.py` : médianes 7 et 30 jours, centile, tendance, variabilité, écoulement, **conseil** et **prix conseillé** (jamais sous le prix marchand + commission + dépôt).
+- `criee/addon.py` et `addon/` : données pour le jeu, addon et installeurs. `tests/addon/` contient un mini-WoW qui exécute l'addon hors du jeu.
 - `site/` : le site, en JavaScript sans dépendance.
 
 Tests : `python -m pytest -q tests` (dont un test de bout en bout avec un faux serveur Blizzard). Aperçu avec des données simulées : `python tests/demo.py /tmp/data /tmp/site` puis `python -m http.server -d /tmp/site`.

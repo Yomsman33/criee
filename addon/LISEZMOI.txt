@@ -1,0 +1,32 @@
+CRIÉE - addon WoW Forever (EU, serveurs Normal, HV Alliance et Blackwater)
+
+INSTALLER SUR PC
+1. Extrais TOUT le zip dans un dossier (clic droit > Extraire tout).
+2. Ferme World of Warcraft.
+3. Double-clique sur « Installer Criee.cmd ». Si Windows affiche un avertissement : Informations
+   complémentaires > Exécuter quand même.
+4. Lance le jeu et tape /criee.
+
+INSTALLER SUR MAC
+Ouvre Terminal, tape « bash » puis un espace, glisse « Installer Criee Mac.command » dans la fenêtre,
+et appuie sur Entrée.
+
+CE QUE FAIT L'INSTALLEUR
+- Il copie l'addon (dossier Criee) et 20 petits dossiers Criee_MAJ dans les AddOns de Forever.
+- Il crée une tâche discrète qui regarde toutes les 10 minutes si de nouveaux prix sont publiés, et les
+  télécharge depuis yomsman33.github.io. Rien n'est envoyé, aucun compte n'est demandé.
+- « Desinstaller Criee.cmd » enlève tout. Sur Mac : bash outils/criee.sh desinstaller
+
+EN JEU
+- Survole un objet : prix conseillé, prix du marché, prévision. Maintiens Maj pour la courbe des 30 jours.
+- /criee : tes sacs triés par « à vendre maintenant », ta liste, la recherche, les affaires, les réglages.
+- À l'HV, onglet de vente de Blizzard : un bouton remplit le prix conseillé.
+- Les prix se rechargent tout seuls en cours de partie, hors combat. /criee maj pour forcer.
+
+À SAVOIR
+- Blizzard publie l'état de l'HV environ une fois par heure : les prix ont donc de quelques minutes à un
+  peu plus d'une heure.
+- Les prévisions sont des probabilités. Les baisses annoncées sont bien plus sûres que les hausses.
+- Équipement à bonus aléatoire (« of the Bear »...) : toutes les versions sont mélangées.
+
+Prix : API de Blizzard. Avant le 22/12/2026 : Data by Umbral Market, https://umbralmarket.com/forever

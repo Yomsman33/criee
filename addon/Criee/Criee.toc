@@ -1,0 +1,21 @@
+## Interface: 16001
+## Title: |cffd4a94aCriée|r
+## Notes: Prix de l'HV au survol, conseil de vente et prévisions, sans scanner l'HV. Prix d'avant le 22/12/2026 : Data by Umbral Market (umbralmarket.com/forever).
+## Author: Yoms
+## Version: 1.0.0
+## SavedVariables: CrieeDB
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+## AddonCompartmentFunc: Criee_Compartment
+## AddonCompartmentFuncOnEnter: Criee_CompartmentEnter
+## AddonCompartmentFuncOnLeave: Criee_CompartmentLeave
+## Group: Criee
+## X-Website: https://yomsman33.github.io/criee/
+
+Core.lua
+Data.lua
+Static.lua
+Chart.lua
+Tooltip.lua
+Bags.lua
+Window.lua
+Auction.lua

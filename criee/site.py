@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from statistics import median
 
+from . import addon
 from .indicators import analyze, best_slots
 from .market import summarize
 from .patches import link_items
@@ -105,6 +106,7 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
         for i in e["ids"] + e["wide"]:
             by_item.setdefault(i, []).append(n)
     houses_meta = []
+    ahouses: dict[int, dict] = {}
     rc = cfg["retention"]
 
     for h in cfg["houses"]:
@@ -152,6 +154,7 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
         snaps_by_hour = prof.get("snaps_by_hour") or [0] * 24
         index_rows = []
         shards: dict[int, dict] = {}
+        arows, ahist = {}, {}       # pour l'addon en jeu
         for item in sorted(set(days) | set(current)):
             info = items.get(str(item))
             sp = int(info[2]) if info else 0
@@ -175,6 +178,12 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
                                a["med7"], a["med30"], a["verdict"], a["conf"], a["price"], a["net"], a["trend"],
                                a["pct"], a["sold_day"], a["vol"], a["target"], a["floor"], a["fc"]])
             used.add(str(item))
+            last = max(((patches[n]["date"], effects[n][item]) for n in by_item.get(item, []) if item in effects[n]
+                        and patches[n]["date"] >= recent and abs(effects[n][item]) >= -PATCH_DROP), default=None)
+            arows[item] = addon.row(item, dict(zip(INDEX_COLS, index_rows[-1])), last)
+            curve = addon.history(series, today)
+            if curve:
+                ahist[item] = curve
             entry = {
                 "d0": series[0]["date"] if series else None, "mn": [d["min"] for d in series], "mk": [d["mkt"] for d in series],
                 "q": [d["qty"] for d in series], "s": [d["sold"] for d in series],
@@ -195,7 +204,10 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
         _dump(out / "data" / f"market-{hid}.json", {"cells": market, "n": [n for _, n in prof.get("market", [])],
                                                         "report": report})
         houses_meta.append({"id": hid, "name": h["name"], "cut": cut, "snapshot": snap_ts, "items": len(index_rows)})
+        ahouses[hid] = {"name": h["name"], "cut": cut, "ts": snap_ts, "rows": arows, "hist": ahist}
 
+    if ahouses:
+        addon.write(out, ahouses, items, utc(max(h["ts"] for h in ahouses.values())).strftime("%Y-%m-%d"))
     _dump(out / "data" / "patches.json", patches)
     _dump(out / "data" / "items.json", {k: items[k][:4] for k in used if k in items})
     _dump(out / "data" / "meta.json", {

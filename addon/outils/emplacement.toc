@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: Criée (mise à jour {N})
+## Notes: Emplacement utilisé par Criée pour actualiser les prix en cours de partie.
+## Author: Yoms
+## LoadOnDemand: 1
+## Dependencies: Criee
+## Group: Criee
+
+Data.lua
