@@ -167,14 +167,15 @@ def main(argv=None) -> int:
         changed.append(h["id"])
         print(f"{h['name']} ({h['id']}) : relevé du {utc(ts):%Y-%m-%d %H:%M} UTC, {len(lots)} enchères, {len(summary)} objets")
 
-    if changed:
+    refresh_patches = not args.site_only and (changed or not store.patches())
+    if refresh_patches:
         try:
             entries = patches.refresh(store.patches())
             store.save_patches(entries)
             print(f"patchs : {len(entries)} lignes, la dernière du {entries[0]['date']}")
         except Exception as e:      # facultatif : on garde la version précédente
             print(f"patchs : page illisible pour l'instant ({e})")
-    if changed or (meta.get("items_left") and not args.site_only):
+    if changed or (meta.get("items_left", 1) and not args.site_only):
         items = store.items()
         wanted = Counter()          # les objets les plus vendus d'abord
         for h in cfg["houses"]:
@@ -197,7 +198,7 @@ def main(argv=None) -> int:
     out = os.environ.get("GITHUB_OUTPUT")
     if out and not args.site_only:
         with open(out, "a") as f:
-            f.write(f"changed={'true' if changed or added else 'false'}\n")
+            f.write(f"changed={'true' if changed or added or (refresh_patches and store.patches()) else 'false'}\n")
     # une panne courte de Blizzard ne mérite pas un e-mail d'échec toutes les 10 minutes
     stale = time.time() - int(meta.get("last_run", 0)) > 6 * 3600
     return 1 if failed and not changed and stale else 0
