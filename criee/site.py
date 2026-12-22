@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import shutil
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, timedelta
 from pathlib import Path
 
 from .indicators import analyze, best_slots
@@ -29,6 +29,19 @@ def _n(v):
     return int(f) if f.is_integer() else round(f, 1)
 
 
+def fill_calendar(series: list[dict], known: set[str], today: str) -> list[dict]:
+    """Un élément par jour du calendrier : 0 vente si l'HV a été relevé sans l'objet, None si pas de relevé."""
+    by_date = {d["date"]: d for d in series}
+    d, end, out = date.fromisoformat(min(by_date)), date.fromisoformat(today), []
+    while d <= end:
+        k = d.isoformat()
+        seen = k in known
+        out.append(by_date.get(k) or {"date": k, "min": None, "mkt": None, "qty": 0 if seen else None,
+                                      "sold": 0 if seen else None, "n": 0, "full": k < today})
+        d += timedelta(days=1)
+    return out
+
+
 def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
     out = Path(out_dir)
     if out.exists():
@@ -36,6 +49,9 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
     shutil.copytree(ROOT / "site", out)
     now = now or int(time.time())
     items = store.items()
+    for i in cfg["items"].get("no_vendor", []):     # refusés par le marchand malgré un prix dans l'API
+        if str(i) in items:
+            items[str(i)][2] = 0
     used: set[str] = set()
     houses_meta = []
     rc = cfg["retention"]
@@ -48,6 +64,8 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
         current = summarize(lots, cfg["market"]["mkt_quantile"])
         today = utc(snap_ts).strftime("%Y-%m-%d")
         since = (utc(snap_ts) - timedelta(days=95)).strftime("%Y-%m-%d")
+
+        known = set(store.daily_days(hid)) | {today}
 
         # séries journalières (jours terminés) + aujourd'hui partiel
         days: dict[int, list] = {}
@@ -83,7 +101,7 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
         for item in sorted(set(days) | set(current)):
             info = items.get(str(item))
             sp = int(info[2]) if info else 0
-            series = days.get(item, [])
+            series = fill_calendar(days[item], known, today) if item in days else []
             if not series and item not in current:
                 continue
             a = analyze(series, current.get(item), sp, cut, cfg["market"])
@@ -95,9 +113,9 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
                                a["pct"], a["sold_day"], a["vol"], a["target"], a["floor"]])
             used.add(str(item))
             entry = {
-                "d": [d["date"] for d in series], "mn": [d["min"] for d in series], "mk": [d["mkt"] for d in series],
+                "d0": series[0]["date"] if series else None, "mn": [d["min"] for d in series], "mk": [d["mkt"] for d in series],
                 "q": [d["qty"] for d in series], "s": [d["sold"] for d in series],
-                "h": hourly.get(item), "book": cur.book if cur else [], "slots": slots,
+                "h": hourly.get(item), "book": cur.book if cur else [], "slots": slots, "gear": bool(cur and not cur.commodity),
                 "stock": a["stock"], "ndays": a["ndays"],
             }
             if p:
@@ -122,12 +140,5 @@ def build(cfg: dict, store: Store, out_dir: str | Path, now: int | None = None):
 
 
 def _first_day(store: Store, cfg: dict) -> str | None:
-    days = []
-    for h in cfg["houses"]:
-        rows = store.read_daily(h["id"])
-        if rows:
-            days.append(min(r["date"] for r in rows))
-        hd = store.hourly_days(h["id"])
-        if hd:
-            days.append(hd[0])
+    days = [d for h in cfg["houses"] for d in store.daily_days(h["id"])[:1] + store.hourly_days(h["id"])[:1]]
     return min(days) if days else None

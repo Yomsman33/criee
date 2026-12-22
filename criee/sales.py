@@ -5,7 +5,8 @@ Règles :
 - Empilable (commodity) dont la quantité baisse : vente certaine (pas d'annulation partielle).
 - Empilable disparu alors qu'un lot moins cher du même objet est resté intact : annulé ou expiré
   (le serveur vend toujours le moins cher d'abord), donc pas une vente.
-- Empilable disparu « au plancher » : vendu, sauf s'il expirait bientôt (SHORT).
+- Empilable disparu « au plancher » : vendu, sauf s'il expirait bientôt (SHORT) ; compté à moitié s'il
+  pouvait expirer (MEDIUM), et peu si un lot de même taille réapparaît moins cher (remise en vente).
 - Objet disparu avec LONG ou VERY_LONG : il ne pouvait pas expirer, donc vendu ou annulé ;
   pondéré par sa position de prix (proche du minimum : probablement vendu).
 - Objet disparu avec SHORT ou MEDIUM : peut avoir expiré, on ne compte rien.
@@ -45,10 +46,10 @@ def estimate(prev: list[Lot], cur: list[Lot]) -> dict[int, tuple[float, int]]:
             if lot.item not in intact_min or lot.unit < intact_min[lot.item]:
                 intact_min[lot.item] = lot.unit
 
-    # Nouvelles enchères d'objets à durée maximale, pour repérer les remises en vente
+    # Nouvelles enchères à durée maximale, pour repérer les remises en vente
     relist: dict[tuple[int, int], list[Lot]] = {}
     for lot in cur:
-        if lot.aid not in prev_ids and not lot.commodity and lot.tl == 4:
+        if lot.aid not in prev_ids and lot.tl == 4 and (not lot.commodity or lot.qty > 1):
             relist.setdefault((lot.item, lot.qty), []).append(lot)
 
     out: dict[int, list] = {}
@@ -65,7 +66,11 @@ def estimate(prev: list[Lot], cur: list[Lot]) -> dict[int, tuple[float, int]]:
             if floor is not None and lot.unit > floor:
                 sold = 0.0
             elif lot.tl != 1:
-                sold = lot.qty * 0.85
+                again = relist.get((lot.item, lot.qty), [])
+                match = next((n for n in again if n.unit is not None and n.unit < lot.unit), None)
+                if match is not None:
+                    again.remove(match)
+                sold = lot.qty * (0.3 if match is not None else 0.45 if lot.tl == 2 else 0.85)
         else:
             if lot.tl in (3, 4):
                 candidates = relist.get((lot.item, lot.qty))

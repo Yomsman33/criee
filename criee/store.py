@@ -1,7 +1,7 @@
 """Stockage de l'historique dans un dossier (la branche « data » du dépôt).
 
-hourly/{hv}/{AAAA-MM-JJ}/{HH}.csv.gz   résumé par objet de chaque relevé (UTC), gardé N jours
-daily/{hv}/{AAAA-MM}.csv.gz            résumé par objet et par jour, gardé longtemps
+hourly/{hv}/{AAAA-MM-JJ}/{HHMM}.csv.gz résumé par objet de chaque relevé (UTC), gardé N jours
+daily/{hv}/{AAAA-MM-JJ}.csv.gz         résumé par objet et par jour, gardé longtemps
 state/prev-{hv}.json.gz                dernier relevé brut compact (pour estimer les ventes)
 state/profiles-{hv}.json.gz            profils cumulés heure / jour de la semaine
 state/meta.json                        Last-Modified, dates de relevés
@@ -112,7 +112,7 @@ class Store:
     # -- horaire ----------------------------------------------------------------------------
     def hourly_path(self, house: int, ts: int) -> Path:
         t = utc(ts)
-        return self.root / "hourly" / str(house) / t.strftime("%Y-%m-%d") / f"{t:%H}.csv.gz"
+        return self.root / "hourly" / str(house) / t.strftime("%Y-%m-%d") / f"{t:%H%M}.csv.gz"
 
     def write_hourly(self, house: int, ts: int, summary: dict[int, Summary], sales: dict[int, tuple]):
         rows = []
@@ -132,58 +132,42 @@ class Store:
         d = self.root / "hourly" / str(house) / day
         out = []
         for p in sorted(d.glob("*.csv.gz")):
-            hour = int(p.name[:2])
-            ts = int(datetime.strptime(day, "%Y-%m-%d").replace(hour=hour, tzinfo=timezone.utc).timestamp())
+            ts = int(datetime.strptime(day + p.name[:4], "%Y-%m-%d%H%M").replace(tzinfo=timezone.utc).timestamp())
             out.append((ts, read_csv_gz(p)))
         return out
 
-    # -- journalier -------------------------------------------------------------------------
-    def daily_path(self, house: int, month: str) -> Path:
-        return self.root / "daily" / str(house) / f"{month}.csv.gz"
+    # -- journalier (un fichier par jour : sa présence indique que le jour est résumé) -----------
+    def daily_path(self, house: int, day: str) -> Path:
+        return self.root / "daily" / str(house) / f"{day}.csv.gz"
+
+    def daily_days(self, house: int) -> list[str]:
+        d = self.root / "daily" / str(house)
+        return sorted(p.name[:10] for p in d.glob("*.csv.gz")) if d.exists() else []
 
     def read_daily(self, house: int, since: str | None = None) -> list[dict]:
-        d = self.root / "daily" / str(house)
-        if not d.exists():
-            return []
         rows = []
-        for p in sorted(d.glob("*.csv.gz")):
-            if since and p.name[:7] < since[:7]:
-                continue
-            rows.extend(r for r in read_csv_gz(p) if not since or r["date"] >= since)
+        for day in self.daily_days(house):
+            if not since or day >= since:
+                rows.extend(read_csv_gz(self.daily_path(house, day)))
         return rows
 
-    def rolled_days(self, house: int) -> set[str]:
-        return {r["date"] for r in self.read_daily(house)} if (self.root / "daily" / str(house)).exists() else set()
-
     def rollup(self, house: int, today: str, hourly_keep_days: int, daily_keep_days: int) -> list[str]:
-        """Résume en journalier chaque jour UTC terminé, puis purge l'horaire trop ancien."""
-        days = [d for d in self.hourly_days(house) if d < today]
-        done = self.rolled_days(house)
-        rolled = []
-        by_month: dict[str, list] = {}
-        for day in days:
-            if day in done:
-                continue
-            rows = aggregate_day(day, self.read_hourly_day(house, day))
-            by_month.setdefault(day[:7], []).extend(rows)
-            rolled.append(day)
-        for month, rows in by_month.items():
-            p = self.daily_path(house, month)
-            existing = read_csv_gz(p)
-            all_rows = [[r[f] for f in DAILY_FIELDS] for r in existing] + rows
-            all_rows.sort(key=lambda r: (r[0], int(r[1])))
-            write_csv_gz(p, DAILY_FIELDS, all_rows)
-        # purge
-        limit = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=hourly_keep_days)).strftime("%Y-%m-%d")
+        """Résume en journalier chaque jour UTC terminé, puis purge ce qui est trop ancien."""
+        done, rolled = set(self.daily_days(house)), []
         for day in self.hourly_days(house):
-            if day < limit and (day in done or day in rolled):
+            if day < today and day not in done:
+                write_csv_gz(self.daily_path(house, day), DAILY_FIELDS,
+                             aggregate_day(day, self.read_hourly_day(house, day)))
+                rolled.append(day)
+        base = datetime.strptime(today, "%Y-%m-%d")
+        limit = (base - timedelta(days=hourly_keep_days)).strftime("%Y-%m-%d")
+        for day in self.hourly_days(house):
+            if day < limit:
                 shutil.rmtree(self.root / "hourly" / str(house) / day)
-        dlimit = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=daily_keep_days)).strftime("%Y-%m")
-        d = self.root / "daily" / str(house)
-        if d.exists():
-            for p in d.glob("*.csv.gz"):
-                if p.name[:7] < dlimit:
-                    p.unlink()
+        dlimit = (base - timedelta(days=daily_keep_days)).strftime("%Y-%m-%d")
+        for day in self.daily_days(house):
+            if day < dlimit:
+                self.daily_path(house, day).unlink()
         return rolled
 
 

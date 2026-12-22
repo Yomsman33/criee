@@ -65,8 +65,12 @@ def test_indicators_helpers():
     assert abs(trend([10] * 7 + [12] * 3) - 0.2) < 1e-9
     assert price_floor(100, 0.05, 0.15, 24, 1) == 137  # ceil((100 + 30) / 0,95)
     book = [[10, 5], [11, 20], [12, 100]]
-    assert recommended_price(book, None, 24) == 9
-    assert recommended_price(book, 60, 24) == 11       # 25 moins chers <= 30 écoulés en 12 h
+    cur = Cur(10, 11, 125, book)
+    assert recommended_price(cur, 11, None, 24) == 9
+    assert recommended_price(cur, 12, 90, 24) == 11     # 25 moins chers <= 30, plafonné à 11 x 1,05
+    assert recommended_price(cur, 12, 9, 24) == 9       # 5 moins chers > 3 : on reste sous le plus bas
+    bait = Cur(1, 100, 101, [[1, 1], [100, 100]])
+    assert recommended_price(bait, 100, None, 24) == 99 # l'appât à 1 pc ne tire pas le conseil vers le bas
 
 
 class Cur:
@@ -84,6 +88,8 @@ def test_verdicts():
     assert high["verdict"] == "maintenant" and high["conf"] == 3
     low = analyze(days([100 + (i % 7) * 3 for i in range(30)]), Cur(80, 85, 100, [[80, 50]]), 10, 0.05, CFG)
     assert low["verdict"] == "attends" and low["target"]
+    slide = analyze(days([round(150 * 0.985 ** i) for i in range(30)]), Cur(94, 94, 100, [[94, 50]]), 1, 0.05, CFG)
+    assert slide["verdict"] == "vite"                   # baisse lente et continue : ne pas conseiller d'attendre
     vendor = analyze(days([100] * 30), Cur(100, 100, 100, [[100, 50]]), 98, 0.05, CFG)
     assert vendor["verdict"] == "marchand"
     flat = analyze(days([100 + (i % 2) for i in range(30)]), Cur(100, 100, 100, [[100, 50]]), 1, 0.05, CFG)
@@ -91,7 +97,7 @@ def test_verdicts():
     young = analyze(days([100] * 3), Cur(100, 100, 100, [[100, 50]]), 1, 0.05, CFG)
     assert young["verdict"] == "insuffisant" and young["conf"] == 0
     capped = analyze(days([100 + (i % 3) for i in range(30)], sold=10000), Cur(100, 100, 30, [[100, 10], [400, 20]]), 1, 0.05, CFG)
-    assert capped["price"] <= 111                       # plafonné à 10 % au-dessus du marché
+    assert capped["price"] <= 105                       # plafonné à 5 % au-dessus du marché
 
 
 def test_store_rollup_and_purge(tmp_path):
@@ -108,3 +114,35 @@ def test_store_rollup_and_purge(tmp_path):
     assert len(daily) == 20 and float(daily[0]["sold"]) == 48.0
     assert st.hourly_days(111)[0] >= "2025-12-07"
     assert st.rollup(111, today, 14, 400) == []         # rien à refaire
+
+
+def test_two_snapshots_same_hour_are_kept(tmp_path):
+    st = Store(tmp_path)
+    ts = 1_764_547_200
+    one = summarize([Lot(1, 7, 5, 100, 4, True)])
+    st.write_hourly(111, ts + 60, one, {7: (3, 0)})
+    st.write_hourly(111, ts + 59 * 60, one, {7: (4, 0)})
+    snaps = st.read_hourly_day(111, "2025-12-01")
+    assert [t - ts for t, _ in snaps] == [60, 3540]
+    assert sum(float(r["sold"]) for _, rs in snaps for r in rs) == 7
+
+
+def test_relisted_commodity_is_mostly_not_a_sale():
+    prev = [Lot(1, 5, 20, 50, 4, True), Lot(2, 5, 20, 60, 4, True)]
+    cur = [Lot(9, 5, 20, 45, 4, True), Lot(2, 5, 20, 60, 4, True)]
+    assert estimate(prev, cur)[5][0] == 6               # 20 x 0,3 au lieu de 17
+
+
+def test_calendar_gaps():
+    from criee.site import fill_calendar
+    s = [{"date": "2026-11-01", "mkt": 10, "sold": 2}, {"date": "2026-11-04", "mkt": 12, "sold": 1}]
+    out = fill_calendar(s, {"2026-11-01", "2026-11-02", "2026-11-04", "2026-11-05"}, "2026-11-05")
+    assert [d["date"][-2:] for d in out] == ["01", "02", "03", "04", "05"]
+    assert [d["sold"] for d in out] == [2, 0, None, 1, 0]    # 02 : relevé sans vente ; 03 : pas de relevé
+
+
+def test_old_prices_are_not_last_30_days():
+    series = [{"date": "x", "min": 500, "mkt": 500, "qty": 1, "sold": 0, "n": 24, "full": True}] * 20
+    series += [{"date": "x", "min": None, "mkt": None, "qty": 0, "sold": 0, "n": 0, "full": True}] * 30
+    a = analyze(series, Cur(100, 100, 1, [[100, 1]]), 0, 0.05, CFG)
+    assert a["med30"] is None and a["conf"] == 0 and a["sold_day"] == 0

@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from criee import collect  # noqa: E402
 from criee.store import Store  # noqa: E402
 
-STATE = {"ts": 1_766_300_400, "items": {}, "comm": {}, "calls": [], "bad_token": False}
+STATE = {"ts": 1_766_300_400, "items": {}, "comm": {}, "calls": [], "bad_token": False, "fail": {}}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -42,6 +42,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != "Bearer tok":
             return self._send(401, {})
         lm = formatdate(STATE["ts"], usegmt=True)
+        for frag, code in STATE["fail"].items():
+            if u.path.endswith(frag):
+                return self._send(code, {})
         if u.path.startswith("/data/wow/ruleset/2/auctions/"):
             assert q["namespace"] == ["dynamic-forever-eu"]
             if self.headers.get("If-Modified-Since") == lm:
@@ -108,4 +111,40 @@ def test_collector_end_to_end(tmp_path, monkeypatch):
     assert row["min"] == 40 and row["verdict"] == "insuffisant"
     meta = json.loads((site / "data" / "meta.json").read_text())
     assert [h["id"] for h in meta["houses"]] == [111, 117]
+
+    # commodities de l'Alliance en 404 : relevé partiel ignoré, rien n'est compté comme vendu
+    STATE["ts"] += 3600
+    STATE["fail"] = {"/111/commodities": 404}
+    assert collect.main(["--data", str(data)]) == 0
+    assert st.prev(111)[0] == STATE["ts"] - 3600 and st.prev(117)[0] == STATE["ts"]
+
+    # Alliance en erreur 403 : le Blackwater est quand même relevé
+    STATE["ts"] += 3600
+    STATE["fail"] = {"/111": 403}
+    assert collect.main(["--data", str(data)]) == 0
+    assert st.prev(117)[0] == STATE["ts"]
+
+    # panne passagère sur un objet : pas classé « introuvable », réessayé ensuite
+    STATE["ts"] += 3600
+    STATE["fail"] = {"/item/777": 403, "/item/778": 418}
+    STATE["comm"][111] += [{"id": n, "item": {"id": n}, "quantity": 1, "unit_price": 9, "time_left": "LONG"} for n in (777, 778)]
+    collect.main(["--data", str(data)])
+    it = st.items()
+    assert "777" in it["_missing"] and "778" not in it["_missing"] and "778" not in it
+    STATE["ts"] += 3600
+    STATE["fail"] = {}
+    collect.main(["--data", str(data)])
+    assert st.items()["778"][0] == "Item 778"
+
+    # HV presque vidé (maintenance) : pas de ventes inventées
+    STATE["ts"] += 3600
+    STATE["comm"][111] = STATE["comm"][111][:1]
+    collect.main(["--data", str(data)])
+    last = st.read_hourly_day(111, "2025-12-21")[-1]
+    assert sum(float(r["sold"]) for r in last[1]) == 0
+
+    # site seul : ne touche pas à l'API et garde le résultat du relevé
+    before = len(STATE["calls"])
+    assert collect.main(["--data", str(data), "--site", str(site), "--site-only"]) == 0
+    assert len(STATE["calls"]) == before and (site / "data" / "index-117.json").exists()
     srv.shutdown()

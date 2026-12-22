@@ -52,7 +52,7 @@ function axisMoney(c) {
   if (c >= 100) return (c / 100).toLocaleString("fr-FR", { maximumFractionDigits: c >= 1000 ? 0 : 1 }) + " pa";
   return Math.round(c) + " pc";
 }
-const pct = (v, digits = 0) => v === null || v === undefined ? "–" : `${v > 0 ? "+" : ""}${(v * 100).toFixed(digits)} %`;
+const pct = (v, digits = 0) => v === null || v === undefined ? "–" : `${v > 0 ? "+" : ""}${(v * 100).toFixed(digits).replace(".", ",")} %`;
 const num = (v) => v === null || v === undefined ? "–" : Number(v).toLocaleString("fr-FR", { maximumFractionDigits: 1 });
 function ago(ts) {
   const m = Math.round((Date.now() / 1000 - ts) / 60);
@@ -165,7 +165,7 @@ function tip(html, x, y) {
 }
 
 /* lignes : [{y:[], color, dash, width, label}], bande : {lo:[], hi:[]}, barres : {y:[], color} */
-function lineChart(el, { x, lines, band, bars, floor, labels, fmtY = axisMoney, height = 260 }) {
+function lineChart(el, { x, time, lines, band, bars, floor, labels, fmtY = axisMoney, height = 260 }) {
   const W = Math.max(320, el.clientWidth || 700), H = height, L = 54, R = 10, T = 10, B = bars ? 74 : 26;
   const plotH = H - T - B;
   const ys = [];
@@ -177,12 +177,15 @@ function lineChart(el, { x, lines, band, bars, floor, labels, fmtY = axisMoney, 
   const pad = (hi - lo) * 0.08 || hi * 0.1 || 1;
   lo = Math.max(0, lo - pad); hi += pad;
   const n = x.length;
-  const X = (i) => L + (n <= 1 ? (W - L - R) / 2 : (i / (n - 1)) * (W - L - R));
+  // time : x = horodatages, placés à l'échelle (les relevés manquants laissent un trou)
+  const frac = (i) => n <= 1 ? 0.5 : time ? (x[i] - x[0]) / (x[n - 1] - x[0]) : i / (n - 1);
+  const X = (i) => L + frac(i) * (W - L - R);
   const Y = (v) => T + plotH - ((v - lo) / (hi - lo)) * plotH;
   const path = (arr) => {
     let d = "", pen = false;
     arr.forEach((v, i) => {
       if (v == null) { pen = false; return; }
+      if (time && i && x[i] - x[i - 1] > 6 * 3600) pen = false;
       d += `${pen ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`; pen = true;
     });
     return d;
@@ -209,7 +212,10 @@ function lineChart(el, { x, lines, band, bars, floor, labels, fmtY = axisMoney, 
     const bw = Math.max(1.5, ((W - L - R) / Math.max(1, n)) * 0.7);
     const base = H - 8, bh = 34;
     svg += `<text class="axis" x="${L - 6}" y="${base - bh + 8}" text-anchor="end">${esc(num(bmax))}</text><text class="axis" x="${L - 6}" y="${base - 2}" text-anchor="end">0</text>`;
-    bars.y.forEach((v, i) => { if (v) svg += `<rect x="${X(i) - bw / 2}" y="${base - (v / bmax) * bh}" width="${bw}" height="${(v / bmax) * bh}" fill="#6b5a3c"/>`; });
+    bars.y.forEach((v, i) => {
+      const x0 = Math.max(L, X(i) - bw / 2), x1 = Math.min(W - R, X(i) + bw / 2);
+      if (v) svg += `<rect x="${x0}" y="${base - (v / bmax) * bh}" width="${Math.max(1, x1 - x0)}" height="${(v / bmax) * bh}" fill="#6b5a3c"/>`;
+    });
   }
   svg += `<line class="cursor" x1="0" x2="0" y1="${T}" y2="${T + plotH}" stroke="#efe6d2" stroke-width="1" opacity="0"/>`;
   svg += `<rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" class="hit"/></svg>`;
@@ -219,7 +225,8 @@ function lineChart(el, { x, lines, band, bars, floor, labels, fmtY = axisMoney, 
     const p = ev.touches ? ev.touches[0] : ev;
     const r = s.getBoundingClientRect();
     const xi = ((p.clientX - r.left) / r.width) * W;
-    const i = Math.max(0, Math.min(n - 1, Math.round(((xi - L) / (W - L - R)) * (n - 1))));
+    let i = 0;
+    for (let k = 1; k < n; k++) if (Math.abs(X(k) - xi) < Math.abs(X(i) - xi)) i = k;
     cur.setAttribute("x1", X(i)); cur.setAttribute("x2", X(i)); cur.setAttribute("opacity", 0.35);
     let html = `<b>${esc(labels[i])}</b>`;
     for (const l of lines) if (l.y[i] != null) html += `<br><span style="color:${l.color}">●</span> ${esc(l.label)} : ${money(l.y[i])}`;
@@ -286,7 +293,7 @@ function viewHome() {
   const ok = S.rows.filter((r) => r.conf >= 1 && r.min);
   const value = (r) => (r.net || 0) * Math.max(1, Math.min(r.sold_day || 1, 50));
   const now = ok.filter((r) => r.verdict === "maintenant").sort((a, b) => value(b) - value(a)).slice(0, 15);
-  const fast = ok.filter((r) => r.verdict === "vite").sort((a, b) => a.trend - b.trend).slice(0, 10);
+  const fast = ok.filter((r) => r.verdict === "vite").sort((a, b) => (a.trend || 0) - (b.trend || 0)).slice(0, 10);
   const wait = ok.filter((r) => r.verdict === "attends" && r.target && r.min)
     .sort((a, b) => b.target / b.min - a.target / a.min).slice(0, 10);
   const h = house();
@@ -359,8 +366,10 @@ async function viewItem(id) {
   const h = house();
   const why = {
     maintenant: `Le prix actuel est plus haut que ${Math.round((r.pct || 0) * 100)} % des jours du dernier mois.`,
-    vite: `Le prix baisse (${pct(r.trend)} en 3 jours) et il y a plus d'offre que d'habitude.`,
-    attends: `Le prix actuel est bas pour le mois${r.target ? ` : il remonte en général vers ${moneyTxt(r.target)}` : ""}.`,
+    vite: r.med7 < 0.93 * r.med30
+      ? `Le prix glisse depuis plusieurs semaines : ${moneyTxt(r.med7)} en médiane cette semaine, ${moneyTxt(r.med30)} sur le mois. Attendre risque de te coûter.`
+      : `Le prix baisse (${pct(r.trend)} en 3 jours) et il y a plus d'offre que d'habitude.`,
+    attends: `Le prix du marché est bas pour le mois : ${moneyTxt(r.mkt)}, contre ${moneyTxt(r.target)} en temps normal.`,
     stable: "Le prix bouge très peu d'un jour à l'autre.",
     correct: "Le prix est dans la moyenne du mois.",
     insuffisant: "Il faut au moins 7 jours de relevés pour juger le prix.",
@@ -376,14 +385,14 @@ async function viewItem(id) {
   const html = `
   <div class="item-head">${iconImg(info, true)}
     <div><h1 class="q${info.q}">${esc(info.name)}</h1>
-      <div class="sub">HV ${esc(h.name)} · prix marchand ${money(info.sp)} · <a href="https://www.wowhead.com/forever/item=${id}" target="_blank" rel="noopener">Wowhead</a></div></div>
+      <div class="sub">HV ${esc(h.name)} · ${info.sp ? `prix marchand ${money(info.sp)}` : "sans prix marchand"} · <a href="https://www.wowhead.com/forever/item=${id}" target="_blank" rel="noopener">Wowhead</a></div></div>
     <button class="star ${following ? "on" : ""}" id="star">${following ? "★ Suivi" : "☆ Suivre"}</button>
   </div>
   <div class="grid g2">
     <div class="card verdict"><div>${badge(r.verdict)}</div>
-      <div class="big">${r.verdict === "marchand" ? `Vends-le au marchand : ${money(info.sp)}` : r.price ? `Mets-le à ${money(r.price)}` : VERDICT[r.verdict]}</div>
+      <div class="big">${r.verdict === "marchand" ? `Vends-le au marchand : ${money(info.sp)}` : r.verdict === "attends" && r.target ? `Attends, vise ${money(r.target)}` : r.price ? `Mets-le à ${money(r.price)}` : VERDICT[r.verdict]}</div>
       <div class="why">${why}</div>
-      ${r.net && r.verdict !== "marchand" ? `<div>Il te reste <b>${money(r.net)}</b> par unité une fois la commission payée.</div>` : ""}
+      ${r.verdict === "attends" && r.price ? `<div>Si tu veux vendre tout de suite : ${money(r.price)}, soit <b>${money(r.net)}</b> net par unité.</div>` : r.net && r.verdict !== "marchand" ? `<div>Il te reste <b>${money(r.net)}</b> par unité une fois la commission payée.</div>` : ""}
       <div class="note">Confiance ${CONF[r.conf]}${confDots(r.conf)} · ${sh.ndays || 0} jour${(sh.ndays || 0) > 1 ? "s" : ""} d'historique${slotTxt ? " · " + slotTxt : ""}</div>
     </div>
     <div class="card kv">
@@ -408,7 +417,7 @@ async function viewItem(id) {
       <h3 style="margin-top:1rem">Ventes selon l'heure</h3>${barRow(sh.sh || [], [...Array(24).keys()].map((x) => x + "h"), null, (v) => num(v) + " par relevé")}
       <p class="note">Barres hachurées : pas encore assez de relevés (7 jours pour les heures, 3 semaines pour les jours).</p>
     </div>
-    <div class="card"><h2>En vente maintenant</h2>${bookTable(sh.book || [], r.qty)}</div>
+    <div class="card"><h2>En vente maintenant</h2>${bookTable(sh.book || [], r.qty)}${sh.gear ? '<p class="note">Équipement : les versions à bonus aléatoire (« of the Bear »…) partagent le même numéro et sont mélangées ici. Compare avec ta version en jeu.</p>' : ""}</div>
   </div>
   <div class="card"><h2>Calculette</h2>
     <div class="calc">
@@ -457,16 +466,18 @@ function afterItem(id, r, sh, info) {
     if (range === 7 && sh.h && sh.h.t.length > 1) {
       const x = sh.h.t;
       const labels = x.map((t) => new Date(t * 1000).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" }));
-      lineChart(el, { x, labels, floor, lines: [
+      lineChart(el, { x, time: true, labels, floor, lines: [
         { y: sh.h.mk, color: "#d4a94a", label: "Prix du marché", width: 2 },
         { y: sh.h.mn, color: "#efe6d2", label: "Plus bas", width: 1.2 },
       ], bars: { y: sh.h.s } });
     } else {
-      const k = Math.min(range, (sh.d || []).length);
+      const n = (sh.mk || []).length, t0 = Date.parse((sh.d0 || "2026-01-01") + "T12:00:00Z");
+      const dates = Array.from({ length: n }, (_, i) => new Date(t0 + i * 86400000).toISOString().slice(0, 10));
+      const k = Math.min(range, n);
       const sl = (a) => (a || []).slice(-k);
       const mk = sh.mk || [];
       const m7 = rolling(mk, 7).slice(-k);
-      lineChart(el, { x: sl(sh.d), labels: sl(sh.d).map(dateFr), floor, band: { lo: sl(sh.mn), hi: sl(mk) }, lines: [
+      lineChart(el, { x: sl(dates), labels: sl(dates).map(dateFr), floor, band: { lo: sl(sh.mn), hi: sl(mk) }, lines: [
         { y: sl(mk), color: "#d4a94a", label: "Prix du marché", width: 2.2 },
         { y: sl(sh.mn), color: "#efe6d2", label: "Plus bas", width: 1 },
         { y: m7, color: "#6fa8ef", label: "Médiane 7 j", dash: "5 4", width: 1.5 },
@@ -523,6 +534,20 @@ async function route() {
   }
 }
 
+/* page laissée ouverte : on recharge les données quand un nouveau relevé est publié */
+async function refresh() {
+  if (document.hidden) return;
+  try {
+    const m = await getJSON("data/meta.json");
+    if (m.generated === S.meta.generated) return;
+    const items = await getJSON("data/items.json");
+    S.meta = m; S.items = items; S.index = {}; S.shards = {};
+    await loadHouse(S.house);
+    const typing = document.activeElement && document.activeElement.tagName === "INPUT";
+    if (!typing) route();
+  } catch (e) { /* on réessaiera */ }
+}
+
 async function init() {
   try {
     S.meta = await getJSON("data/meta.json");
@@ -533,7 +558,12 @@ async function init() {
   }
   if (!S.meta.houses.length) { $("#view").innerHTML = '<p class="empty">Aucun hôtel des ventes relevé pour l\'instant.</p>'; return; }
   const saved = store.get("house", null);
-  await loadHouse(S.meta.houses.some((h) => h.id === saved) ? saved : S.meta.houses[0].id);
+  try {
+    await loadHouse(S.meta.houses.some((h) => h.id === saved) ? saved : S.meta.houses[0].id);
+  } catch (e) {
+    $("#view").innerHTML = `<div class="card"><p class="empty">Impossible de charger les prix (${esc(e.message)}). Recharge la page.</p></div>`;
+    return;
+  }
   $("#houses").addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     if (!b) return;
@@ -542,7 +572,9 @@ async function init() {
   });
   setupSearch();
   window.addEventListener("hashchange", route);
+  setInterval(refresh, 5 * 60000);
   setInterval(renderFresh, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   route();
 }
 init();

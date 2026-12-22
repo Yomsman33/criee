@@ -31,3 +31,4 @@ daily_days = 400           # historique jour par jour conservé
 [items]
 max_new_per_run = 2500     # nouveaux objets dont on télécharge nom, prix marchand et icône à chaque passage
 threads = 8
+no_vendor = [5530]         # objets que le marchand refuse en jeu malgré le prix annoncé (5530 : Blinding Powder)

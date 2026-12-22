@@ -50,14 +50,18 @@ class Summary:
     qty: int
     n: int
     book: list   # [[prix, quantité], ...] paliers les moins chers
+    commodity: bool = True
 
 
 def summarize(lots: list[Lot], mkt_quantile: float = 0.15, book_size: int = 12) -> dict[int, Summary]:
     by_item: dict[int, list[tuple[int, int]]] = {}
+    gear: set[int] = set()
     for lot in lots:
         if lot.unit is None:
             continue
         by_item.setdefault(lot.item, []).append((lot.unit, lot.qty))
+        if not lot.commodity:
+            gear.add(lot.item)
     out: dict[int, Summary] = {}
     for item, rows in by_item.items():
         rows.sort()
@@ -77,5 +81,5 @@ def summarize(lots: list[Lot], mkt_quantile: float = 0.15, book_size: int = 12) 
                 book.append([price, q])
             else:
                 break
-        out[item] = Summary(item, rows[0][0], mkt, total, len(rows), book)
+        out[item] = Summary(item, rows[0][0], mkt, total, len(rows), book, item not in gear)
     return out

@@ -2,7 +2,7 @@ name: Relevé de l'HV
 
 on:
   schedule:
-    - cron: "7,37 * * * *"     # Blizzard publie environ une fois par heure ; deux essais par heure
+    - cron: "3,13,23,33,43,53 * * * *"   # Blizzard publie environ une fois par heure, à une minute variable
   workflow_dispatch:
     inputs:
       rebuild:
@@ -14,6 +14,7 @@ permissions:
   contents: write
   pages: write
   id-token: write
+  actions: write        # garder la tâche planifiée active
 
 concurrency:
   group: collect
@@ -26,9 +27,9 @@ jobs:
     outputs:
       changed: ${{ steps.run.outputs.changed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -37,10 +38,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           url="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
-          if git ls-remote --exit-code --heads "$url" data >/dev/null 2>&1; then
+          rc=0
+          git ls-remote --exit-code --heads "$url" data >/dev/null || rc=$?
+          if [ "$rc" = 0 ]; then
             git clone --quiet --depth 1 --branch data "$url" data
-          else
+          elif [ "$rc" = 2 ]; then      # 2 = la branche n'existe pas encore : tout premier relevé
             mkdir data && git -C data init --quiet -b data && git -C data remote add origin "$url"
+          else                          # GitHub ne répond pas : surtout ne pas repartir d'un historique vide
+            echo "Historique illisible (git : $rc), on réessaiera au prochain passage." && exit 1
           fi
 
       - name: Relevé
@@ -48,7 +53,7 @@ jobs:
         env:
           BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
           BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
-        run: python -m criee.collect --data data --site public ${{ inputs.rebuild && '--force-site' || '' }}
+        run: python -m criee.collect --data data
 
       - name: Enregistrer l'historique
         if: steps.run.outputs.changed == 'true'
@@ -62,11 +67,22 @@ jobs:
           git commit --quiet -m "Relevé du $(date -u '+%Y-%m-%d %H:%M') UTC"
           git push --quiet --force origin snapshot:data
 
+      - name: Construire le site
+        if: steps.run.outputs.changed == 'true' || inputs.rebuild
+        run: python -m criee.collect --data data --site public --site-only
+
       - name: Préparer le site
         if: steps.run.outputs.changed == 'true' || inputs.rebuild
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: public
+
+      # GitHub coupe les tâches planifiées d'un dépôt sans activité depuis 60 jours
+      - name: Rester actif
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/collect.yml/enable"
 
   deploy:
     needs: collect
@@ -77,4 +93,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
