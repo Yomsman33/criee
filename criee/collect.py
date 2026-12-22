@@ -179,7 +179,9 @@ def main(argv=None) -> int:
     if out and not args.site_only:
         with open(out, "a") as f:
             f.write(f"changed={'true' if changed else 'false'}\n")
-    return 1 if failed and not changed else 0
+    # une panne courte de Blizzard ne mérite pas un e-mail d'échec toutes les 10 minutes
+    stale = time.time() - int(meta.get("last_run", 0)) > 6 * 3600
+    return 1 if failed and not changed and stale else 0
 
 
 if __name__ == "__main__":

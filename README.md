@@ -60,7 +60,7 @@ Si un marchand refuse un objet alors que le site conseille de le lui vendre, ajo
 ## Si ça s'arrête
 
 - GitHub coupe les tâches planifiées d'un dépôt resté 60 jours sans activité. Le relevé se réactive lui-même à chaque passage pour l'éviter ; si tu reçois quand même un e-mail à ce sujet, va dans **Actions → Relevé de l'HV → Enable workflow**.
-- Un relevé en échec envoie un e-mail de GitHub. Le plus souvent, c'est l'API Blizzard qui ne répond pas ; le relevé suivant reprend tout seul.
+- Un relevé en échec envoie un e-mail de GitHub : clé API refusée, ou API Blizzard muette depuis plus de 6 heures. Une panne plus courte est ignorée, le passage suivant reprend tout seul.
 
 ## Comment ça marche
 

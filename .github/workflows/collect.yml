@@ -53,7 +53,12 @@ jobs:
         env:
           BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
           BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
-        run: python -m criee.collect --data data
+        run: |
+          if [ -z "$BLIZZARD_CLIENT_ID" ] || [ -z "$BLIZZARD_CLIENT_SECRET" ]; then
+            echo "::warning::Clé API absente : ajoute les deux secrets (voir README), le relevé démarrera tout seul."
+            exit 0
+          fi
+          python -m criee.collect --data data
 
       - name: Enregistrer l'historique
         if: steps.run.outputs.changed == 'true'
