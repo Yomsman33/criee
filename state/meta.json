@@ -1,0 +1,24 @@
+{
+ "houses": {
+  "111": {
+   "imported": 42,
+   "lm_comm": "Sat, 26 Dec 2026 19:15:00 GMT",
+   "lm_items": "Sat, 26 Dec 2026 19:15:00 GMT",
+   "lots": 360820,
+   "seen_comm": true,
+   "seen_items": true,
+   "ts": 1798312500
+  },
+  "117": {
+   "imported": 42,
+   "lm_comm": "Sat, 26 Dec 2026 19:14:29 GMT",
+   "lm_items": "Sat, 26 Dec 2026 19:14:29 GMT",
+   "lots": 57626,
+   "seen_comm": true,
+   "seen_items": true,
+   "ts": 1798312469
+  }
+ },
+ "items_left": 0,
+ "last_run": 1798313867
+}
